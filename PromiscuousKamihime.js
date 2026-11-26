@@ -69,7 +69,6 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
-// @grant        GM_xmlhttpRequest
 // @run-at       document-end
 // ==/UserScript==
 
@@ -84,6 +83,31 @@
 /* global PurgeRule */
 /* global Q */
 /* global fflate */
+
+const DEFAULT_RAID_HELP_LEVEL = 55;
+const DEFAULT_DAILY_QUEST_LEVEL_MAX = 111;
+const GAME_TOP_PATH = "/front/cocos2d-proj/components-pc/top/app.html";
+const GAME_APP_PATH = "/front/cocos2d-proj/components-pc/game/app.html";
+const GAME_FRAME_URLS = new Set([
+	"https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html",
+	"https://d2bqgmeis0s2xb.cloudfront.net/",
+	"https://d39cq07z7xwhr4.cloudfront.net/",
+	"https://du5e2cube3h3c.cloudfront.net/",
+	"https://osapi.dmm.com/gadgets/ifr",
+	"https://osapi.johren.net/gadgets/ifr"
+]);
+const GAME_FRAME_ORIGINS = new Set(Array.from(GAME_FRAME_URLS, url => new URL(url).origin));
+const GAME_CONTENT_ORIGINS = new Set([
+	"https://r.kamihimeproject.net",
+	"https://g.kamihimeproject.net",
+	"https://gskh-api-r-zh.prod.skh.johren.games",
+	"https://gskh-api-g-zh.prod.skh.johren.games",
+	"https://d2bqgmeis0s2xb.cloudfront.net",
+	"https://du5e2cube3h3c.cloudfront.net",
+	"https://d39cq07z7xwhr4.cloudfront.net",
+	"https://gnkh-api-r.prod.nkh.dmmgames.com"
+]);
+const GAME_FRAME_MESSAGE_CHANNEL = "promiscuous-kamihime";
 
 //都跑在Tampermonkey上了, 應該不需要再次IIFE吧
 //(function() {
@@ -107,9 +131,9 @@ function onDocumentEnd() {
 		//判斷是哪個頁面正在載入程式
 		if (PORTAL_DOMAINS.includes(hostname)) {
 			onPortal();//入口網站頁面
-		} else if (pathname === "/front/cocos2d-proj/components-pc/top/app.html") {
+		} else if (pathname === GAME_TOP_PATH) {
 			onGameTop();//內嵌遊戲起始頁
-		} else if (pathname === "/front/cocos2d-proj/components-pc/game/app.html") {
+		} else if (pathname === GAME_APP_PATH) {
 			onGameApp();//內嵌遊戲頁面
 		} else if (pathname === "/front/cocos2d-proj/components-pc/scenario/tyrano.html") {
 			onGameScenario();//遊戲劇情頁面
@@ -118,17 +142,8 @@ function onDocumentEnd() {
 		} else if (pathname === "/front/index.html") {
 			console.log("FRONT");
 		} else {
-			// 遊戲框架入口
-			const GAME_FRAME_DOMAINS = [
-				"https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html",
-				"https://d2bqgmeis0s2xb.cloudfront.net/",
-				"https://d39cq07z7xwhr4.cloudfront.net/",
-				"https://du5e2cube3h3c.cloudfront.net/",
-				"https://osapi.dmm.com/gadgets/ifr",
-				"https://osapi.johren.net/gadgets/ifr"
-			];
 			const cleanCurrentUrl = window.location.origin + pathname;
-			if (GAME_FRAME_DOMAINS.includes(cleanCurrentUrl)) {
+			if (GAME_FRAME_URLS.has(cleanCurrentUrl)) {
 				onGameFrame();//遊戲框架頁面
 			} else{
 				console.log("Unknown frame: " + cleanCurrentUrl);
@@ -136,6 +151,51 @@ function onDocumentEnd() {
 		}
 	} catch (error) {
 		console.log("onDocumentEnd" + error);
+	}
+}
+/**
+ * @description 只把控制台訊息送到已知的父框架來源。
+ */
+function createGameFrameSender() {
+	const parentWindow = window.parent;
+	let parentOrigin = window.location.ancestorOrigins?.[0];
+	if (parentWindow !== window && !parentOrigin) {
+		try {
+			parentOrigin = parentWindow.location.origin;
+		} catch {
+			try {
+				parentOrigin = new URL(document.referrer).origin;
+			} catch {
+				// 找不到父框架來源時，不傳送控制台訊息。
+			}
+		}
+	}
+	return message => {
+		if (parentWindow !== window && GAME_FRAME_ORIGINS.has(parentOrigin)) {
+			parentWindow.postMessage({ ...message, channel: GAME_FRAME_MESSAGE_CHANNEL }, parentOrigin);
+		}
+	};
+}
+/**
+ * @description 驗證允許的遊戲來源及目前的遊戲 iframe。
+ */
+function isTrustedGameMessage(event) {
+	if (!event.source || !GAME_CONTENT_ORIGINS.has(event.origin)) return false;
+	if (event.data?.channel !== GAME_FRAME_MESSAGE_CHANNEL) return false;
+
+	const gameFrame = document.querySelector("iframe#game");
+	if (gameFrame) return event.source === gameFrame.contentWindow;
+
+	// 部分入口的 #game 是容器，這時用 iframe 的遊戲頁面網址辨別。
+	const frame = Array.from(document.querySelectorAll("#game iframe, #game-outer iframe"))
+		.find(candidate => candidate.contentWindow === event.source);
+	if (!frame) return false;
+	try {
+		const url = new URL(frame.src, document.baseURI);
+		return GAME_CONTENT_ORIGINS.has(url.origin) &&
+			(url.pathname === GAME_TOP_PATH || url.pathname === GAME_APP_PATH);
+	} catch {
+		return false;
 	}
 }
 /**
@@ -178,6 +238,7 @@ function onPortal() {
  * @description Game top page initialization script using Cocos2d engine.
  */
 function onGameTop() {
+	const sendGameFrameMessage = createGameFrameSender();
 	let _startTime = 0;
 	let _loadStartTime = 0;
 
@@ -235,7 +296,7 @@ function onGameTop() {
 	 * @param {string} msg - The message to be logged.
 	 */
 	function debugLog(msg) {
-		window.parent.postMessage({type:"game_log",message: msg},"*");
+		sendGameFrameMessage({ type: "game_log", message: String(msg ?? "") });
 	}
 	/**
 	 * @description Simulates a touch/click event on a given UI button widget.
@@ -311,13 +372,14 @@ function onGameFrame() {
 		try {
 			//接收來自遊戲的訊號
 			window.addEventListener("message", e => {
-				if (!e || !e.data) return;
-				switch (e.data.type) {
+				if (!isTrustedGameMessage(e)) return;
+				const { type, message, lock } = e.data;
+				switch (type) {
 					case "action_lock":{
-						const isLocked = e.data.lock;
+						if (typeof lock !== "boolean") return;
 						_actionButtonsToLock.forEach(btn => {
-							btn.disabled = isLocked;//停用/啟用按鈕
-							if (isLocked) {
+							btn.disabled = lock;//停用/啟用按鈕
+							if (lock) {
 								btn.style.opacity = "0.4";//變灰暗
 								btn.style.pointerEvents = "none";//徹底無法點擊
 							} else {
@@ -327,17 +389,18 @@ function onGameFrame() {
 						});
 						break;}
 					case "game_scene":{
-						if (_stateSceneInput) {_stateSceneInput.value = e.data.message;}
+						if (_stateSceneInput && typeof message === "string") {_stateSceneInput.value = message;}
 						break;}
 					case "game_quest":{
-						if (_stateQuestInput) {_stateQuestInput.value = e.data.message;}
+						if (_stateQuestInput && typeof message === "string") {_stateQuestInput.value = message;}
 						break;}
 					case "game_turn":{
-						if (_stateTurnInput) {_stateTurnInput.value = e.data.message;}
+						if (_stateTurnInput && typeof message === "string") {_stateTurnInput.value = message;}
 						break;}
 					case "game_log":{
+						if (!_debugLogBox || typeof message !== "string") return;
 						let line = document.createElement("div");
-						line.textContent = e.data.message;
+						line.textContent = message;
 						_debugLogBox.appendChild(line);
 						//超過200行自動移除舊行
 						while (_debugLogBox.children.length > 200) {
@@ -352,11 +415,6 @@ function onGameFrame() {
 							GM_setValue("autonomousRobot", "none"); 
 						}
 						break;}
-					default:
-						// let line = document.createElement("div");
-						// line.textContent = e.data;
-						// _debugLogBox.appendChild(line);
-						break;
 				}
 			});
 		} catch (error) {
@@ -916,11 +974,11 @@ function onGameFrame() {
 			raidHelpLevelInput.max = "200";
 			raidHelpLevelInput.setAttribute("style", selectStyle);
 			raidHelpLevelInput.style.padding = "2px 0px";
-			raidHelpLevelInput.value = GM_getValue("raidHelpLevel", 60);
+			raidHelpLevelInput.value = GM_getValue("raidHelpLevel", DEFAULT_RAID_HELP_LEVEL);
 			applySelectHoverEffect(raidHelpLevelInput);
 			raidHelpLevelInput.onchange = function() {
 				let val = parseInt(this.value, 10);
-				if (isNaN(val)) val = 60;
+				if (isNaN(val)) val = DEFAULT_RAID_HELP_LEVEL;
 				GM_setValue("raidHelpLevel", val);
 			};
 			raidHelpLevelLabel.appendChild(raidHelpLevelInput);
@@ -1115,11 +1173,11 @@ function onGameFrame() {
 			dailyLevelMaxInput.type = "number";
 			dailyLevelMaxInput.setAttribute("style", selectStyle);
 			dailyLevelMaxInput.style.padding = "2px 0px";
-			dailyLevelMaxInput.value = GM_getValue("dailyQuestLevelMax", 110);
+			dailyLevelMaxInput.value = GM_getValue("dailyQuestLevelMax", DEFAULT_DAILY_QUEST_LEVEL_MAX);
 			applySelectHoverEffect(dailyLevelMaxInput);
 			dailyLevelMaxInput.onchange = function() {
 				let val = parseInt(this.value, 10);
-				if (isNaN(val)) val = 110;
+				if (isNaN(val)) val = DEFAULT_DAILY_QUEST_LEVEL_MAX;
 				GM_setValue("dailyQuestLevelMax", val);
 			};
 			dailyLevelMaxLabel.appendChild(dailyLevelMaxInput);
@@ -1670,6 +1728,7 @@ function onGameFrame() {
  * @description 遊戲頁面程式, 遊戲引擎為 cocos2d-js-v3.13.js
  */
 function onGameApp() {
+	const sendGameFrameMessage = createGameFrameSender();
 	let _animationSpeedFactor = GM_getValue("animationSpeedFactor", 2.3);//動畫加速
 	let _animationDelay = GM_getValue("skipAnimationDelay", false);//取消動畫延遲
 	let _autoAttackEnabled = GM_getValue("isAutoAttackEnabled", false);//自動攻擊
@@ -1677,7 +1736,7 @@ function onGameApp() {
 	let _autoRetryEnabled = GM_getValue("isAutoRetryEnabled", false);//自動再挑戰
 	let _myHelpTarget = GM_getValue("myRaidHelpTarget", "none");//自開Raid自動求援
 	let _othersHelpTarget = GM_getValue("othersRaidHelpTarget", "none");//他開Raid自動求援
-	let _raidHelpLevel = GM_getValue("raidHelpLevel", 55);//大於此Raid Level就自動求援
+	let _raidHelpLevel = GM_getValue("raidHelpLevel", DEFAULT_RAID_HELP_LEVEL);//大於此Raid Level就自動求援
 	let _cocosTimeScale = GM_getValue("gameTimeScale", 1.0);//cocos引擎提速
 	let _cocosFps = GM_getValue("targetFps", 30);//cocos引擎FPS
 	let _httpDelay = GM_getValue("httpDelay", 100);//Http取值回應延遲
@@ -1719,13 +1778,15 @@ function onGameApp() {
 	let _attackButtonHookOk = false;//是否已加入點擊攻擊更新時間戳記
 	let _lastBattleTimestamp = 0;//記錄上次戰鬥時更新的時間戳記
 	//let _lastLoggedDamage = "";//記錄上次印出的傷害訊息,防重覆訊息
-	let _isBattlingExecuting = false;//執行鎖，防止非同步重疊
-	let _battlingInstanceCount = 0;//偵測戰鬥中計數器
+	let _battleLoop = null;//由目前的戰鬥場景持有監控迴圈
+	let _pendingBattleStart = null;
+	const BATTLE_LOOP_TIMEOUT = new Error("EXECUTION_HANG_TIMEOUT");
+	const _questResultScenes = new WeakMap();//結算場景與它直接轉往的逾時補救場景
 
 	//daily robot資料區
 	let _isDailySearching = false;//避免重復執行
-	const _dailyQuests = [];//待處理的每日戰鬥關卡
-	let _dailyQuestLevelMax = GM_getValue("dailyQuestLevelMax", 111);//每日Raid關卡等級上限,大於此等級不執行
+	let _dailyQuests = [];//待處理的每日戰鬥關卡
+	let _dailyQuestLevelMax = GM_getValue("dailyQuestLevelMax", DEFAULT_DAILY_QUEST_LEVEL_MAX);//每日Raid關卡等級上限,大於此等級不執行
 	let _dailyElementQuestId = 37;//每日屬性任務的執行關卡
 	let _dailyMaterialQuestId = 35;//每日素材任務的執行關卡
 	let _dailyAccessoryQuestId = GM_getValue("dailyAccessory", 5);//每日飾品任務的執行關卡
@@ -1797,7 +1858,7 @@ function onGameApp() {
 	async function init() {
 		try {
 			//程式開始,等待遊戲載入
-			setTimeout(initNetworkHooks, 500);
+			setTimeout(initNetworkHooks, 1200);
 			debugLog('initialization part1 starting...');
 			//不顯示Server錯誤初始化
 			initErrorKillerStyle();
@@ -1811,7 +1872,7 @@ function onGameApp() {
 				toggleErrorKiller(_errorPopupVisible);//Error彈窗顯示
 			});
 			GM_addValueChangeListener("triggerReload", function() {
-				window.parent.postMessage({ type: "action_lock", lock: false }, "*");//恢復外層UI
+				sendGameFrameMessage({ type: "action_lock", lock: false });//恢復外層UI
 				location.reload();//重新載入遊戲
 			});
 			GM_addValueChangeListener("SellItems", async function() {
@@ -2179,7 +2240,7 @@ function onGameApp() {
 			}
 			//AP|BP不足
 			if (kh.PopupFactoryComNeedApBp1) {
-				kh.PopupFactoryMvp.prototype.onPopupOpenedRaw = kh.PopupFactoryComNeedApBp1.prototype.onPopupOpened;
+				kh.PopupFactoryComNeedApBp1.prototype.onPopupOpenedRaw = kh.PopupFactoryComNeedApBp1.prototype.onPopupOpened;
 				const comNeedApBp1PopupOpened = kh.PopupFactoryComNeedApBp1.prototype.onPopupOpened;
 				kh.PopupFactoryComNeedApBp1.prototype.onPopupOpened= function (popup, ...args) {
 					const result = comNeedApBp1PopupOpened.call(this, popup, ...args);
@@ -2346,6 +2407,9 @@ function onGameApp() {
 					return _runningScene;
 				},
 				set(newScene) {
+					if (newScene?.sceneName === "q_001" && _questResultScenes.get(_runningScene) === null) {
+						_questResultScenes.set(_runningScene, newScene);
+					}
 					_runningScene = newScene;
 					setTimeout(() => {onRunningSceneChanged();}, 0);
 				},
@@ -2390,20 +2454,58 @@ function onGameApp() {
 	*/
 	async function initBattleObservers() {
 		try {
-			if (!kh.BattleWorld || !kh.RaidMessageHandler || !kh.RaidScenarioPlayer || !kh.env || !kh.EnemyStatusBar || !kh.PlayerGameConfig) {
+			const resultDelegate = kh.pc?.quest?.q_result?.SceneDelegate?.prototype;
+			if (!kh.BattleWorld || typeof kh.BattleScene?.prototype?.onExit !== "function" ||
+				typeof resultDelegate?.onSceneEnter !== "function" ||
+				!kh.RaidMessageHandler || !kh.RaidScenarioPlayer || !kh.env || !kh.EnemyStatusBar || !kh.PlayerGameConfig) {
 				setTimeout(initBattleObservers, 500);
 				return;
 			}
 			//關閉傳送錯誤日誌
 			kh.env.sendErrorLog = false;
-			//攔截開始戰鬥
+			//戰鬥場景完成進場流程後啟動監控。
 			kh.BattleWorld.prototype._startRaw = kh.BattleWorld.prototype._start;
 			const originalMethodStart = kh.BattleWorld.prototype._start;
-			kh.BattleWorld.prototype._start = async function(sceneInstanceId) {const result = await originalMethodStart.apply(this, [sceneInstanceId]);setTimeout(onBattleStart, 0);return result;}			
-			//攔截戰鬥結束
+			kh.BattleWorld.prototype._start = function(sceneInstanceId) {
+				const scene = cc.director.getRunningScene();
+				const result = originalMethodStart.apply(this, arguments);
+				if (!scene || scene.__instanceId !== sceneInstanceId) return result;
+				const pendingStart = { scene, sceneInstanceId, battleWorld: this };
+				_pendingBattleStart = pendingStart;
+				Promise.resolve(result).then(() => {
+					setTimeout(() => {
+						if (_pendingBattleStart !== pendingStart) return;
+						_pendingBattleStart = null;
+						onBattleStart(scene, sceneInstanceId, this);
+					}, 0);
+				}, () => {
+					if (_pendingBattleStart === pendingStart) _pendingBattleStart = null;
+				});
+				return result;
+			};
+			//結束流程可提早停監控，實際離場時再清理場景狀態。
 			kh.BattleWorld.prototype.endBattleRaw = kh.BattleWorld.prototype.endBattle;
 			const originalMethodEndBattle = kh.BattleWorld.prototype.endBattle;
-			kh.BattleWorld.prototype.endBattle = async function(isForcedRelease) {setTimeout(onBattleEnd, 0);return originalMethodEndBattle.call(this, isForcedRelease);}
+			kh.BattleWorld.prototype.endBattle = function() {
+				stopBattleForScene(cc.director.getRunningScene(), this);
+				return originalMethodEndBattle.apply(this, arguments);
+			};
+			const originalBattleSceneExit = kh.BattleScene.prototype.onExit;
+			kh.BattleScene.prototype.onExit = function() {
+				try {
+					onBattleSceneExit(this);
+				} catch(error) {
+					debugLog("onBattleSceneExit: " + error);
+				}
+				return originalBattleSceneExit.apply(this, arguments);
+			};
+			//觀察原生結算 Promise，保留遊戲自己的回傳值。
+			const originalResultSceneEnter = resultDelegate.onSceneEnter;
+			resultDelegate.onSceneEnter = function(scene) {
+				const result = originalResultSceneEnter.apply(this, arguments);
+				observeQuestResult(scene, result);
+				return result;
+			};
 			//攔截戰鬥回合數
 			kh.Turn.prototype.setTurnNumberRaw = kh.Turn.prototype.setTurnNumber;
 			const originalMethodSetTurnNumber = kh.Turn.prototype.setTurnNumber;
@@ -2805,27 +2907,27 @@ function onGameApp() {
 	 * @description 傳送 LOG 文字至網站頁面顯示
 	 * @param {string} msg 
 	 */
-	function debugLog(msg) {window.parent.postMessage({type:"game_log",message: msg},"*");}
+	function debugLog(msg) {sendGameFrameMessage({ type: "game_log", message: String(msg ?? "") });}
 	/**
 	 * @description 傳送關卡狀態文字至網站頁面顯示
 	 * @param {string} msg 
 	 */
-	function sendQuestText(msg) {window.parent.postMessage({type:"game_quest", message: msg}, "*");}
+	function sendQuestText(msg) {sendGameFrameMessage({ type: "game_quest", message: String(msg ?? "") });}
 	/**
 	 * @description 傳送回合文字至網站頁面顯示
 	 * @param {string|number} msg 
 	 */
-	function sendTurnText(msg) {window.parent.postMessage({type:"game_turn", message: msg}, "*");}
+	function sendTurnText(msg) {sendGameFrameMessage({ type: "game_turn", message: String(msg ?? "") });}
 	/**
 	 * @description 傳送場景狀態文字至網站頁面顯示
 	 * @param {string} msg 
 	 */
-	function sendSceneText(msg) {window.parent.postMessage({type:"game_scene", message: msg}, "*");}
+	function sendSceneText(msg) {sendGameFrameMessage({ type: "game_scene", message: String(msg ?? "") });}
 	/**
 	 * @description 傳送中斷輔助機器人的指令
 	 */
 	function sendRobotStrike() {
-		window.parent.postMessage({type:"game_bot_interrupt"}, "*");
+		sendGameFrameMessage({ type: "game_bot_interrupt" });
 	}
 	/**
 	 * @description 按鍵任務的安全包裹器（防連點與保護執行）
@@ -2838,7 +2940,7 @@ function onGameApp() {
 		}
 		_isTaskProcessing = true;
 		//鎖定UI
-		window.parent.postMessage({ type: "action_lock", lock: true }, "*");
+		sendGameFrameMessage({ type: "action_lock", lock: true });
 		try {
 			await taskCallback();
 		} catch (error) {
@@ -2846,7 +2948,7 @@ function onGameApp() {
 		} finally {
 			_isTaskProcessing = false;//解鎖
 			//恢復UI
-			window.parent.postMessage({ type: "action_lock", lock: false }, "*");
+			sendGameFrameMessage({ type: "action_lock", lock: false });
 		}
 	}
 	/**
@@ -4083,7 +4185,6 @@ function onGameApp() {
 			//submitOrder 用戶提交任務需求
 			//BattleRescue 自發取得救援碼
 			//died 戰鬥中陣亡
-			//onBattleEnd 戰鬥結束
 			//onQuestResult 戰鬥結算
 			//onQuestResultTimeout 戰鬥結算逾時
 			switch (_autonomousRobot) {
@@ -4092,7 +4193,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isDailySearching) {_isDailySearching = true;setTimeout(robotDailyStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isDailySearching) {_isDailySearching = true;setTimeout(robotDailyQuestResult, 0)};break;
 						case "onQuestResultTimeout":if (!_isDailySearching) {_isDailySearching = true;setTimeout(robotDailyQuestResult, 0)};break;
 					}
@@ -4102,7 +4202,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isPublicRaidSearching) {_isPublicRaidSearching = true;setTimeout(robotPublicRaidTimer, 0)};break;
 						case "BattleRescue":break;
 						case "died":if (!_isPublicRaidSearching) {_isPublicRaidSearching = true;setTimeout(robotPublicRaidTimer, 0)};break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isPublicRaidSearching) {_isPublicRaidSearching = true;setTimeout(robotPublicRaidTimer, 0)};break;
 						case "onQuestResultTimeout":break;
 					}
@@ -4112,7 +4211,6 @@ function onGameApp() {
 						case "submitOrder":if (!_robotRescueRaidTimerId) _robotRescueRaidTimerId = setTimeout(robotRescueRaidTimer, 0);break;
 						case "BattleRescue":break;
 						case "died":break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_robotRescueRaidTimerId) _robotRescueRaidTimerId = setTimeout(robotRescueRaidTimer, 0);break;
 						case "onQuestResultTimeout":if (!_robotRescueRaidTimerId) _robotRescueRaidTimerId = setTimeout(robotRescueRaidTimer, 0);break;
 					}
@@ -4125,7 +4223,6 @@ function onGameApp() {
 							await sleep(_rescueInterval - 1000);
 							break;
 						case "died":break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isMyRaidSearching) {_isMyRaidSearching = true;setTimeout(robotMyRaidStart, 0)};break;
 						case "onQuestResultTimeout":if (!_isMyRaidSearching) {_isMyRaidSearching = true;setTimeout(robotMyRaidStart, 0)};break;
 					}
@@ -4135,7 +4232,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionTrigger, 0)};break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionTrigger, 0)};break;
 						case "onQuestResultTimeout":break;
 					}
@@ -4145,7 +4241,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isRaidEventSearching) {_isRaidEventSearching = true;setTimeout(robotRaidEventStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isRaidEventSearching) {_isRaidEventSearching = true;setTimeout(robotRaidEventTrigger, 0)};break;
 						case "onQuestResultTimeout":if (!_isRaidEventSearching) {_isRaidEventSearching = true;setTimeout(robotRaidEventTrigger, 0)};break;
 					}
@@ -4155,7 +4250,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isEidolonOrbSearching) {_isEidolonOrbSearching = true;setTimeout(robotEidolonOrbStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isEidolonOrbSearching) {_isEidolonOrbSearching = true;setTimeout(robotEidolonOrbTrigger, 0)};break;
 						case "onQuestResultTimeout":if (!_isEidolonOrbSearching) {_isEidolonOrbSearching = true;setTimeout(robotEidolonOrbTrigger, 0)};break;
 					}
@@ -4165,7 +4259,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isEpicSearching) {_isEpicSearching = true;setTimeout(robotEpicStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isEpicSearching) {_isEpicSearching = true;setTimeout(robotEpicTrigger, 0)};break;
 						case "onQuestResultTimeout":if (!_isEpicSearching) {_isEpicSearching = true;setTimeout(robotEpicTrigger, 0)};break;
 					}
@@ -4175,7 +4268,6 @@ function onGameApp() {
 						case "submitOrder":if (!_isFreeManSearching) {_isFreeManSearching = true;setTimeout(robotFreeManStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":if (!_isFreeManSearching) {_isFreeManSearching = true;setTimeout(robotFreeManTrigger, 0)};break;
-						case "onBattleEnd":break;
 						case "onQuestResult":if (!_isFreeManSearching) {_isFreeManSearching = true;setTimeout(robotFreeManTrigger, 0)};break;
 						case "onQuestResultTimeout":if (!_isFreeManSearching) {_isFreeManSearching = true;setTimeout(robotFreeManTrigger, 0)};break;
 					}
@@ -7961,16 +8053,18 @@ function onGameApp() {
 	/**
 	 * @description 自動傳送支援,進場時發送支援會導致所有人卡頓,越多人發越卡
 	 */
-	async function battleSendHelp() {
+	async function battleSendHelp(loop) {
 		try {
 			if (_enemyLevel <= _raidHelpLevel) return;
 
 			const questInfo = kh.createInstance("questInfo");
 			if (questInfo._isOwnRaid) {
 				const rescueId = await battleGetRescueId();//救援碼
+				assertBattleLoopActive(loop);
 				if (rescueId) {
 					_lastRescueId = rescueId;
 					await robotRun("BattleRescue");
+					assertBattleLoopActive(loop);
 				}
 				//自己的場子, 根據UI選擇設定發送對象
 				let toUnion = false;
@@ -8005,7 +8099,7 @@ function onGameApp() {
 				}, "unblock");
 			}
 		} catch(error) {
-			debugLog("battleSendHelp: " + error);
+			if (!loop.controller.signal.aborted) debugLog("battleSendHelp: " + error);
 		}
 	}
 	/**
@@ -8087,14 +8181,14 @@ function onGameApp() {
 	/**
 	 * @description 更新Ranking UI
 	 */
-	async function updateRanking() {
+	function updateRanking(loop, battleWorld) {
 		if (_questType !== "raid") return;
 		//每5秒更新就好
 		const currentTime = new Date();
 		if (currentTime - _rankingTimestamp > 5000) {
 			_rankingTimestamp = currentTime;
 			if (_isRankingEnabled) {
-				battleGetRanking();
+				battleGetRanking(loop, battleWorld);
 			} else {
 				clearRankingUI();
 			}
@@ -8103,7 +8197,7 @@ function onGameApp() {
 	/**
 	 * @description 取得場上玩家功績排名並更新Ranking UI
 	 */
-	async function battleGetRanking() {
+	async function battleGetRanking(loop, battleWorld) {
 		try {
 			//const apiBattle = _battleWorld?.backendAPI;
 			//if(!apiBattle) return;
@@ -8111,8 +8205,9 @@ function onGameApp() {
 			const rankRes = await _httpClient.get({
 				url: `${kh.env.urlRoot}/a_battles/${_battleId}/ranking`,
 				json: {quest_type: _questType}}, "unblock");
+			if (loop.controller.signal.aborted || !isCurrentBattleLoop(loop) || !_isRankingEnabled) return;
 			const players = rankRes?.body || [];
-			const layer =_battleWorld?.UIBackLayer;
+			const layer = battleWorld.UIBackLayer;
 			if (!layer) return;
 			for (let i = 0; i < 15; i++) {
 				const rankLabel = layer.getChildByName("rankingLabel_" + i);
@@ -8177,11 +8272,9 @@ function onGameApp() {
 	/**
 	 * @description 戰鬥中點擊Reload
 	 */
-	async function battleReload() {
+	async function battleReload(battleWorld = _battleWorld) {
 		try {
-			if (_battleWorld && _battleWorld.battleUI && _battleWorld.battleUI.ReloadButton) {
-				_battleWorld.battleUI.ReloadButton._onReload();
-			}
+			battleWorld?.battleUI?.ReloadButton?._onReload();
 		} catch (error) {
 			debugLog("battleReload: " + error);
 		}
@@ -8260,8 +8353,10 @@ function onGameApp() {
 					if (_unionLevel > 0) {
 						if (_unionLevel < 250) {
 							await setBattleAutoState(1);//綠自動
-						} else {
+						} else if (_autoAttackEnabled) {
 							await setBattleAutoState(0);//自定義自動
+						} else {
+							await setBattleAutoState(2);//紅自動
 						}
 					}
 					break;
@@ -8280,7 +8375,7 @@ function onGameApp() {
 	 * @description 依據敵人名稱比對關鍵字並回傳對應元素屬性
 	 * @param {String} enemyName - 敵人名稱
 	 */
-	async function getElementByEnemyName(enemyName) {
+	function getElementByEnemyName(enemyName) {
 		//敵人名稱與屬性的關鍵字
 		const ENEMY_ELEMENT_KEYWORDS = {
 			flame: ["炎", "火", "PB01", "茨木童子", "Fire"],
@@ -8302,14 +8397,8 @@ function onGameApp() {
 	/**
 	 * @description 戰鬥開始時,取得關卡資訊
 	 */
-	async function battleUpdateData() {
+	function battleUpdateData(battleWorld) {
 		try {
-			//更新現在關卡屬性與等級
-			const currentScene = cc.director.getRunningScene();
-			if (currentScene) {
-				_questType = currentScene.getQuestType();
-				sendQuestText(_questType);
-			}
 			const questInfo = kh.createInstance("questInfo");
 			let questElementStr = "";
 			if (questInfo) {
@@ -8319,10 +8408,10 @@ function onGameApp() {
 			const VALID_ELEMENTS = new Set(["flame", "water", "wind", "thunder", "darkness", "light", "phantom"]);
 			_enemyElement = VALID_ELEMENTS.has(questElementStr) ? questElementStr : "";
 			//查詢所有敵人
-			if (_battleWorld && Array.isArray(_battleWorld.enemyList)) {
+			if (Array.isArray(battleWorld.enemyList)) {
 				_enemyLevel = 0;
-				_enemyCount = _battleWorld.enemyList.length;
-				for (const enemy of _battleWorld.enemyList) {
+				_enemyCount = battleWorld.enemyList.length;
+				for (const enemy of battleWorld.enemyList) {
 					if (enemy && enemy.id && enemy._avatarData) {
 						const avatar = enemy._avatarData;
 						//找出等級最高的敵人
@@ -8331,7 +8420,7 @@ function onGameApp() {
 						}
 						//依據敵人名稱關鍵字判定屬性
 						if (_enemyElement === "" && avatar.name) {
-							_enemyElement = await getElementByEnemyName(avatar.name);
+							_enemyElement = getElementByEnemyName(avatar.name);
 						}
 					}
 				}
@@ -8406,29 +8495,31 @@ function onGameApp() {
 	/**
 	 * @description 選擇Burst啟用狀態
 	 */
-	async function setBattleBurstState(enabled) {
+	async function setBattleBurstState(enabled, battleWorld = _battleWorld) {
 		try {
-			const currentState = _battleWorld.battleUI.isFlgUseSpecialAttack();
+			const currentState = battleWorld.battleUI.isFlgUseSpecialAttack();
 			if (enabled === currentState) return;
-			await _battleWorld._onPushBurstButtonCallback(_battleWorld.battleUI.BurstButton._widget, ccui.Widget.TOUCH_ENDED);
+			await battleWorld._onPushBurstButtonCallback(battleWorld.battleUI.BurstButton._widget, ccui.Widget.TOUCH_ENDED);
 		} catch(error) {
 			debugLog("setBattleBurstState: " + error);
 		}
 	}
 	/**
-	 * @description 檢查Attack按鈕啟用
+	 * @description 確認戰鬥仍可操作，且 Attack 按鈕可觸控。
 	 * @returns {boolean} Attack可點擊回傳true,否則回傳false
 	 */
-	async function isAttackButtonReady() {
+	function isAttackButtonReady(battleWorld = _battleWorld) {
 		try {
-			_battleWorld = kh.createInstance("battleWorld");
-			const battleUI = _battleWorld.battleUI;
+			const battleUI = battleWorld.battleUI;
 			const centerPanel = battleUI.CenterPanel;
 			const btnAttack = battleUI.AttackButton._widget;
 			return (
+				!battleWorld.stage?.isStageCleared?.() &&
+				!battleWorld.raidInfo?.checkTimeup?.() &&
 				centerPanel._visibleButton === centerPanel.BUTTONS.ATTACK &&
 				btnAttack.isVisible() &&
-				btnAttack.isEnabled()
+				btnAttack.isEnabled() &&
+				btnAttack.isTouchEnabled()
 			);
 		} catch (error) {
 			return false;
@@ -8438,41 +8529,13 @@ function onGameApp() {
 	 * @description 檢查Next按s鈕啟用
 	 * @returns {boolean} Attack可點擊回傳true,否則回傳false
 	 */
-	async function isNextButtonReady() {
+	async function isNextButtonReady(battleWorld = _battleWorld) {
 		try {
-			const battleUI = _battleWorld.battleUI;
+			const battleUI = battleWorld.battleUI;
 			const centerPanel = battleUI.CenterPanel;
 			const btnNext = battleUI.NextButton._widget;
 			return (centerPanel._visibleButton === centerPanel.BUTTONS.NEXT && btnNext.isEnabled());
 		} catch (error) {
-			return false;
-		}
-	}
-	/**
-	 * @description 等待Attack按鈕啟用
-	 * @param {number} [timeout=15000] - 最長等待時間 (ms)
-	 */
-	async function waitForAttackButton(timeout = 15000) {
-		try {
-			const path = "Scene(C)/default/default/default/Layer/popup_base/btn_node/blue_btn";
-			const currentScene = cc.director.getRunningScene();
-			const startTime = Date.now();
-			while (Date.now() - startTime < timeout) {
-				if (await isAttackButtonReady()) return true;
-				const targetButton = await getNodeByPath(currentScene, path);
-				if (targetButton) {
-					await simulateTouch(targetButton);
-					await sleep(100);
-					if (await isNextButtonReady()) {
-						_battleWorld.battleUI.NextButton.emulateNextButtonPress();
-					}
-					break;
-				}
-				await sleep(100);
-			}
-			return false;
-		} catch(error) {
-			debugLog("waitForAttackButton: ", error);
 			return false;
 		}
 	}
@@ -8499,177 +8562,222 @@ function onGameApp() {
 		return result;
 	}
 	/**
-	 * @description 戰鬥開始時的事件,關卡的每個階段也都會觸發一次
+	 * @description 初始化關卡資料及排行，並啟動這個戰鬥場景的監控。
 	 */
-	async function onBattleStart() {
+	async function onBattleStart(scene, sceneInstanceId, battleWorld) {
+		let loop;
 		try {
-			const currentScene = cc.director.getRunningScene();
-			_currentSceneName = "battle";//更新戰鬥場景
+			if (cc.director.getRunningScene() !== scene || scene.__instanceId !== sceneInstanceId || typeof scene.sceneName !== "undefined") return;
+			if (_battleLoop?.scene === scene && _battleLoop.sceneInstanceId === sceneInstanceId) return;
+			const battleId = scene.getBattleId();
+			const isNewBattle = _battleId !== battleId;
+			_battleId = battleId;
+			_questType = scene.getQuestType();
+			_battleWorld = battleWorld;
+			_currentSceneName = "battle";
+			_currentStage = battleWorld.stage._currentStage;
+			_maxStage = battleWorld.stage._maxStage;
+			_playerActionTime = new Date();
 			sendSceneText(_currentSceneName);
-			//更新戰鬥階段
-			_battleWorld = kh.createInstance("battleWorld");
-			_currentStage = _battleWorld.stage._currentStage;
-			_maxStage = _battleWorld.stage._maxStage;
+			sendQuestText(_questType);
 			sendTurnText(`(${_currentStage}/${_maxStage}),1`);
-			_playerActionTime = new Date();//更新閒置檢查時間
-			//由戰鬥場次的ID判斷是否為新的戰鬥
-			let currentBattleId = currentScene.getBattleId();
-			if (_battleId === currentBattleId) {
-				const questType = currentScene.getQuestType();
-				if (questType && questType === "raid") await createRankingUI();
-			} else {
-				_battleId = currentBattleId;//更新戰鬥ID
-				if (!await waitForAttackButton()) return;//等待場景完成
-				await attackButtonHook();//取得攻擊開始事件
-				if (!await battleUpdateData()) return;//更新戰鬥資訊
-				if (_autoBattleModeEnabled) await battleAdjustAutoState();//調整自動攻擊模式
-				if (_autoSummonEnabled) await battleAutoSummon();//幻獸攻擊
-				if (_questType === "raid") {
-					await battleSendHelp();//發送支援
-					if (_autoStampEnabled) {
-						await battleSendStamp();//傳送表情
-					} else if (_enemyLevel === 200) {
-						await battleSendStamp();//傳送表情
-					}
-					await createRankingUI();
-				} else if (_questType === "raid_event") {
-					if (_autoStampEnabled) await battleSendStamp();//傳送表情
-					await createRankingUI();
-				}
-				await battleAutoSelectEnemy();//選擇敵方
-				await battleRaidPointsDelay();//測試中的取消功績延遲
-				if (_autoAttackEnabled) await setBattleBurstState(true);//讓burst可用
-				//點擊攻擊,取得當前自動攻擊設定狀態(0:手動,1:綠,2:紅)
-				const currentState = _battleWorld.autoScenarioHandler._stateHandler.getViewState()?.STATE ?? 0;
-				if (currentState > 0 && _autoAttackEnabled) {
-					await _battleWorld.battleUI.AttackButton.simulateAttack();
-				}
-				//開始監視戰鬥
-				setTimeout(onBattling, 0);
+			const shouldRunOpening = isNewBattle && battleUpdateData(battleWorld);
+			loop = startBattleLoop(scene, sceneInstanceId, battleWorld, shouldRunOpening);
+			if (!loop) return;
+			await attackButtonHook();
+			assertBattleLoopActive(loop);
+			if (_questType === "raid" || (isNewBattle && _questType === "raid_event")) {
+				await createRankingUI();
 			}
 		} catch(error) {
-			debugLog("onBattleStart: " + error);
+			if (!loop?.controller.signal.aborted) debugLog("onBattleStart: " + error);
+		}
+	}
+
+	/**
+	 * @description 由監控迴圈在可操作時啟動一次開場動作。
+	 */
+	async function runBattleOpening(loop, battleWorld) {
+		try {
+			assertBattleLoopActive(loop);
+			if (_autoBattleModeEnabled) {
+				await battleAdjustAutoState();
+				assertBattleLoopActive(loop);
+			}
+			if (_autoSummonEnabled) {
+				await battleAutoSummon();
+				assertBattleLoopActive(loop);
+			}
+			if (_questType === "raid") {
+				await battleSendHelp(loop);
+				assertBattleLoopActive(loop);
+			}
+			if ((_questType === "raid" || _questType === "raid_event") &&
+				(_autoStampEnabled || (_questType === "raid" && _enemyLevel === 200))) {
+				await battleSendStamp();
+				assertBattleLoopActive(loop);
+			}
+			await battleAutoSelectEnemy();
+			assertBattleLoopActive(loop);
+			await battleRaidPointsDelay();
+			assertBattleLoopActive(loop);
+			if (_autoAttackEnabled) await setBattleBurstState(true, battleWorld);
+		} catch(error) {
+			if (!loop.controller.signal.aborted) debugLog("runBattleOpening: " + error);
+		} finally {
+			loop.openingState = "done";
 		}
 	}
 	/**
-	 * @description 戰鬥結束事件,關卡的每個階段也都會觸發一次
+	 * @description 只取消指定場景的啟動回呼與監控迴圈。
 	 */
-	async function onBattleEnd() {
-		try {
-			_playerActionTime = new Date();//閒置檢查時間
-			if (_currentStage === _maxStage) {
-				//最後階段
-				_currentSceneName = "*";
-				sendSceneText(_currentSceneName);
-				sendTurnText("*");
-				await robotRun("onBattleEnd");//根據機器人種類繼續任務
-			}
-		} catch(error) {
-			debugLog("onBattleEnd: " + error);
+	function stopBattleForScene(scene, battleWorld) {
+		if (!scene) return;
+		const sceneInstanceId = scene.__instanceId;
+		if (_pendingBattleStart?.scene === scene && _pendingBattleStart.sceneInstanceId === sceneInstanceId &&
+			(!battleWorld || _pendingBattleStart.battleWorld === battleWorld)) {
+			_pendingBattleStart = null;
+		}
+		const loop = _battleLoop;
+		if (loop?.scene === scene && loop.sceneInstanceId === sceneInstanceId &&
+			(!battleWorld || loop.battleWorld === battleWorld)) {
+			stopBattleLoop(loop);
+			return loop;
 		}
 	}
+
+	function onBattleSceneExit(scene) {
+		if (!stopBattleForScene(scene)) return;
+		_battleLoop = null;
+		if (_currentSceneName === "battle") {
+			_currentSceneName = "*";
+			sendSceneText(_currentSceneName);
+			sendTurnText("*");
+		}
+	}
+
+	function isRunningBattleScene(scene, sceneInstanceId) {
+		return _currentSceneName === "battle" && scene &&
+			cc.director.getRunningScene() === scene && scene.__instanceId === sceneInstanceId &&
+			typeof scene.sceneName === "undefined";
+	}
+
+	function isCurrentBattleLoop(loop) {
+		return _battleLoop === loop && isRunningBattleScene(loop.scene, loop.sceneInstanceId);
+	}
+
+	function startBattleLoop(scene, sceneInstanceId, battleWorld, shouldRunOpening) {
+		if (!isRunningBattleScene(scene, sceneInstanceId)) return;
+		// 同一場景只啟動一次，重複的開始事件也不能重啟已停止的迴圈。
+		if (_battleLoop?.scene === scene && _battleLoop.sceneInstanceId === sceneInstanceId) return;
+		stopBattleLoop();
+		const openingState = shouldRunOpening ? "pending" : "done";
+		const loop = { scene, sceneInstanceId, battleWorld, openingState, controller: new AbortController(), timerId: null };
+		_battleLoop = loop;
+		loop.timerId = setTimeout(() => onBattling(loop), 0);
+		return loop;
+	}
+
+	function stopBattleLoop(loop = _battleLoop) {
+		if (!loop) return;
+		clearTimeout(loop.timerId);
+		loop.timerId = null;
+		loop.controller.abort();
+	}
+
+	function assertBattleLoopActive(loop) {
+		if (!isCurrentBattleLoop(loop)) stopBattleLoop(loop);
+		loop.controller.signal.throwIfAborted();
+	}
+
 	/**
-	 * @description 戰鬥中定時觸發的事件
+	 * @description 每個戰鬥場景依序執行監控，前一輪完成後才排下一輪。
 	 */
-	async function onBattling() {
-		//檢查鎖
-		if (_isBattlingExecuting) {
-			debugLog("[Battle Lock] onBattling is already running, skipping duplicate trigger.");
-			return; 
+	async function onBattling(loop) {
+		loop.timerId = null;
+		if (!isCurrentBattleLoop(loop) || loop.controller.signal.aborted) {
+			stopBattleLoop(loop);
+			return;
 		}
-		//上鎖與計數
-		_isBattlingExecuting = true;
-		_battlingInstanceCount++;
-		//偵測重復執行
-		if (_battlingInstanceCount > 1) {
-			debugLog(`Concurrent instances detected! Count: ${_battlingInstanceCount}`);
-		}
+
+		let battleWorld;
 		try {
-			//非戰鬥狀態退出
-			if (_currentSceneName !== "battle") {
-				_battlingInstanceCount = 0;
-				_isBattlingExecuting = false;
-				return;
-			}
-			const currentScene = cc.director.getRunningScene();
-			if (typeof currentScene.sceneName !== "undefined") {
-				debugLog("battle quit, scene transitioning");
-				_battlingInstanceCount = 0;
-				_isBattlingExecuting = false;
-				return;
-			}
 			//注意,換階段時battleWorld是空的
-			_battleWorld = kh.createInstance("battleWorld");
-			const battleUI = _battleWorld?.battleUI;
-			if (battleUI) {
-				//戰鬥邏輯另外執行, 並限制執行時間
-				const loopResult = await withTimeout(processCoreBattleLogic(), _autoReloadWaiting);
+			battleWorld = kh.createInstance("battleWorld");
+			_battleWorld = battleWorld;
+			if (battleWorld?.battleUI) {
+				const loopResult = await withTimeout(
+					() => processCoreBattleLogic(loop, battleWorld),
+					loop.controller,
+					_autoReloadWaiting
+				);
 				if (loopResult === "STOP_LOOP") {
-					_battlingInstanceCount--;
-					_isBattlingExecuting = false;
+					stopBattleLoop(loop);
 					return;
 				}
 			}
-			// Final Scene Checks
-			if (_currentSceneName !== "battle") {
-				_battlingInstanceCount = 0;
-				_isBattlingExecuting = false;
-				return;
-			}
-			if (typeof cc.director.getRunningScene().sceneName !== "undefined") {
-				debugLog("battle quit, scene transitioning");
-				_battlingInstanceCount = 0;
-				_isBattlingExecuting = false;
-				return;
-			}
 		} catch(error) {
-			if (error.message === "EXECUTION_HANG_TIMEOUT") {
-				try {
-					debugLog("executeCoreBattleLogic timeout, reload");
-					await battleReload();
-					_playerActionTime = Date.now();
-				} catch (reloadErr) {
-					debugLog(`Failed to execute battleReload: ${reloadErr.message}`);
+			if (error === BATTLE_LOOP_TIMEOUT) {
+				if (isCurrentBattleLoop(loop)) {
+					debugLog("processCoreBattleLogic timeout, reload");
+					await battleReload(battleWorld);
+					if (isCurrentBattleLoop(loop)) _playerActionTime = Date.now();
 				}
-			} else {
+			} else if (!loop.controller.signal.aborted) {
 				debugLog(`onBattling error: ${error}`);
 			}
-		} finally {
-			_battlingInstanceCount--;
-			_isBattlingExecuting = false;
-			if (_currentSceneName === "battle") setTimeout(onBattling, 300);
+		}
+		if (!loop.controller.signal.aborted && isCurrentBattleLoop(loop)) {
+			loop.timerId = setTimeout(() => onBattling(loop), 300);
+		} else {
+			stopBattleLoop(loop);
 		}
 	}
 	/**
 	 * @description 戰鬥邏輯，負責處理攻擊、閒置檢查與更新
 	 * @returns {Promise<string|void>} 回傳 "STOP_LOOP" 表示要求停止腳本
 	 */
-	async function processCoreBattleLogic() {
-		const currentScene = cc.director.getRunningScene();
-		const battleUI = _battleWorld.battleUI;
-		if (await isAttackButtonReady()) {
-			if (_autoAttackEnabled) {
+	async function processCoreBattleLogic(loop, battleWorld) {
+		assertBattleLoopActive(loop);
+		const battleUI = battleWorld.battleUI;
+		const attackReady = isAttackButtonReady(battleWorld);
+		if (attackReady) {
+			if (loop.openingState === "pending" && battleWorld.bufferedInputController?.getLength?.() === 0) {
+				loop.openingState = "running";
+				// 開場可能要等求援回覆，監控仍可處理 Next 與離場。
+				void runBattleOpening(loop, battleWorld);
+				return;
+			}
+			if (loop.openingState === "done" && _autoAttackEnabled) {
 				//取得當前自動攻擊設定狀態 (0:手動,1:綠,2:紅)
-				const currentState = _battleWorld.autoScenarioHandler._stateHandler.getViewState()?.STATE ?? 0;
+				const currentState = battleWorld.autoScenarioHandler._stateHandler.getViewState()?.STATE ?? 0;
 				if (currentState > 0) {
 					//自動點Attack
 					await battleUI.AttackButton.simulateAttack();
 				} else {
-					const labelError = currentScene?.seekWidgetByName("a_q_001_process_header_label");
+					const labelError = loop.scene.seekWidgetByName("a_q_001_process_header_label");
 					if (labelError) {
 						//技能出錯卡住,reload
 						debugLog("ability error, reload");
-						await battleReload();
+						await battleReload(battleWorld);
+						assertBattleLoopActive(loop);
 						_playerActionTime = Date.now();
 						return;
 					} else {
-						await processAutoBattleTurn();//使用自訂技能施放順序
+						await processAutoBattleTurn(loop, battleWorld);//使用自訂技能施放順序
 					}
 				}
 			}
-		} else if (await isNextButtonReady()) {
-			battleUI.NextButton.emulateNextButtonPress();//有Next就點
+		} else {
+			const nextReady = await isNextButtonReady(battleWorld);
+			assertBattleLoopActive(loop);
+			if (nextReady) {
+				if (loop.openingState === "pending") loop.openingState = "done";
+				battleUI.NextButton.emulateNextButtonPress();
+			}
 		}
+		assertBattleLoopActive(loop);
+		if (loop.openingState === "running") return;
 		const currentTime = Date.now();//更新時間戳記,確認執行狀況
 		if (currentTime - _lastBattleTimestamp > 1000) {
 			_lastBattleTimestamp = currentTime;
@@ -8678,9 +8786,13 @@ function onGameApp() {
 			if (!textTime) textTime = _currentSceneName;
 			sendSceneText(textTime);
 			// 死亡檢查
-			if (await hasNoLivingCharacters()) {
+			const allDead = await hasNoLivingCharacters(battleWorld);
+			assertBattleLoopActive(loop);
+			if (allDead) {
 				sendQuestText(`${_questType};died`);
-				if (!await robotRun("died")) {
+				const keepRunning = await robotRun("died");
+				assertBattleLoopActive(loop);
+				if (!keepRunning) {
 					debugLog("battle quit, robot start");
 					return "STOP_LOOP";
 				}
@@ -8688,34 +8800,44 @@ function onGameApp() {
 			//檢查閒置時間
 			if (_autoReloadEnabled && (currentTime - _playerActionTime > _autoReloadWaiting)) {
 				debugLog("normal idle timeout, reload");
-				await battleReload();
+				await battleReload(battleWorld);
+				assertBattleLoopActive(loop);
 				_playerActionTime = currentTime;
 			}
 			//獸人完成檢查
 			if (_questType === "orc_quest") {
-				await simulateTouchByPath("Scene(C)/UIFrontLayer/Layer/touch_btn");
+				const button = await getNodeByPath(loop.scene, "Scene(C)/UIFrontLayer/Layer/touch_btn");
+				assertBattleLoopActive(loop);
+				await simulateTouch(button);
 			}
 		}
-		await updateRanking();//更新玩家排行
+		assertBattleLoopActive(loop);
+		updateRanking(loop, battleWorld);//更新玩家排行
 	}
 	/**
-	 * @description Helper function to add a timeout to any asynchronous task
-	 * @param {Promise} promise - The asynchronous task to execute
-	 * @param {number} ms - The timeout limit in milliseconds
+	 * @description 逾時或離開場景時結束這一輪，仍在等待遊戲回覆的步驟會在回來時檢查取消狀態。
 	 */
-	function withTimeout(promise, ms) {
-		return Promise.race([
-			promise,
-			new Promise((_, reject) => {
-				setTimeout(() => reject(new Error("EXECUTION_HANG_TIMEOUT")), ms);
-			})
-		]);
+	async function withTimeout(task, controller, ms) {
+		const { signal } = controller;
+		signal.throwIfAborted();
+		let onAbort;
+		const aborted = new Promise((_, reject) => {
+			onAbort = () => reject(signal.reason);
+			signal.addEventListener("abort", onAbort, { once: true });
+		});
+		const timerId = setTimeout(() => controller.abort(BATTLE_LOOP_TIMEOUT), ms);
+		try {
+			return await Promise.race([aborted, Promise.resolve().then(task)]);
+		} finally {
+			clearTimeout(timerId);
+			signal.removeEventListener("abort", onAbort);
+		}
 	}
 	/**
 	 * @description 自訂技能施放的戰鬥邏輯
 	 * 預設優先級: 幻獸->綠->HP藥->黃->藍->紅->減CT技->攻擊
 	 */
-	async function processAutoBattleTurn() {
+	async function processAutoBattleTurn(loop, battleWorld) {
 		//優先級:英靈區1~29, 綠30~39, 黃40~49, 藍50~59, 紅60~69, 減CT技(個人)70, 減CT技(全部)80, 不使用99
 		//{技能顏色: 預設優先級}
 		const SKILL_COLOR_PRIORITIES = {"green": 35, "yellow": 45, "blue": 55, "red": 65};
@@ -8822,8 +8944,6 @@ function onGameApp() {
 		let isXiangYu = false;//項羽模式
 		let isParacelsus = false;
 
-		const battleWorld = kh.createInstance("battleWorld");
-		if (!battleWorld) return;
 		try {
 			//有正在排序的技能先不作用
 			if (battleWorld.bufferedInputController.getLength() > 0) return;
@@ -8868,19 +8988,24 @@ function onGameApp() {
 						//排入駐列招喚幻獸
 						const bufferedInput = kh.createInstance("SummonBufferedInput", [targetSummon.index]);
 						await bufferedInput.execute();
+						assertBattleLoopActive(loop);
 						//不排入駐列直接招喚幻獸
 						//await battleWorld.summonAttackExecute(targetSummon.index);
 						//切換階段後有時候會顯示錯誤
 						if (battleWorld.stage._currentStage > 1) {
 							await sleep(100);
-							await battleReload();
+							assertBattleLoopActive(loop);
+							await battleReload(battleWorld);
+							assertBattleLoopActive(loop);
 							_playerActionTime = Date.now();
 						}
 					} catch (error) {
+						assertBattleLoopActive(loop);
 						if (error && error.bufferedInputLength >= 2) {
 							debugLog("Summon attack execution failed.");
 						}
-						await battleReload();//資料不同步,強制 reload
+						await battleReload(battleWorld);//資料不同步,強制 reload
+						assertBattleLoopActive(loop);
 						_playerActionTime = Date.now();
 					}
 					return;
@@ -8980,7 +9105,9 @@ function onGameApp() {
 				//依照 priority 由小到大排序
 				queuedAbilities.sort((a, b) => a.priority - b.priority);
 				//使用技能
-				if (await executePrioritizedAbilities()) {
+				const abilityUsed = await executePrioritizedAbilities();
+				assertBattleLoopActive(loop);
+				if (abilityUsed) {
 					_playerActionTime = new Date();//更新閒置檢查時間
 					return;
 				}
@@ -8991,10 +9118,14 @@ function onGameApp() {
 			//} else {
 			//	await setBattleBurstState(false);
 			//}
-			if (isParacelsus) await setBattleBurstState(false);//煉金不Burst
+			if (isParacelsus) await setBattleBurstState(false, battleWorld);//煉金不Burst
 			//點擊攻擊按鍵
-			await battleWorld.battleUI.AttackButton.simulateAttack();
+			assertBattleLoopActive(loop);
+			if (isAttackButtonReady(battleWorld)) {
+				await battleWorld.battleUI.AttackButton.simulateAttack();
+			}
 		} catch(error) {
+			assertBattleLoopActive(loop);
 			debugLog("processAutoBattleTurn: " + error);
 		}
 		/**
@@ -9005,6 +9136,7 @@ function onGameApp() {
 			try {
 				const characterList = battleWorld.characterList;
 				const attackTargetPos = await battleWorld.getTarget();
+				assertBattleLoopActive(loop);
 
 				for (const abilityItem of queuedAbilities) {
 					_playerActionTime = Date.now();
@@ -9018,6 +9150,7 @@ function onGameApp() {
 							}
 							return true;//先不連續執行
 						} catch (itemError) {
+							assertBattleLoopActive(loop);
 							debugLog(`useItem fail: ${itemError}`);
 							continue;
 						}
@@ -9052,11 +9185,13 @@ function onGameApp() {
 						//不排入駐列直接施放技能
 						//await battleWorld._useAbility(bufferedInput._character, bufferedInput._abilityPos, bufferedInput._attackTargetPos, bufferedInput._abilityTarget);
 					} catch(error2) {
+						assertBattleLoopActive(loop);
 						const errorMsg = (error2 && error2.message) ? error2.message : String(error2);
 						const isDesyncError = errorMsg.includes("characterAbilityList") || errorMsg.includes("undefined") || errorMsg === "{}";
 						if (isDesyncError) {
 							debugLog(`ability fail, forcing reload`);
-							await battleReload(); // 技能資料不同步, 強制 reload
+							await battleReload(battleWorld); // 技能資料不同步, 強制 reload
+							assertBattleLoopActive(loop);
 							_playerActionTime = Date.now();
 						} else {
 							debugLog(`useAbility fail: ${errorMsg}`);
@@ -9067,6 +9202,7 @@ function onGameApp() {
 				}
 				return false;
 			} catch(error) {
+				assertBattleLoopActive(loop);
 				debugLog("executePrioritizedAbilities: " + error);
 				return false;
 			}
@@ -9416,9 +9552,9 @@ function onGameApp() {
 	 * @description 檢查隊伍是否已經全滅
 	 * @returns {Boolean} 若全滅回傳 true，否則回傳 false
 	 */
-	async function hasNoLivingCharacters() {
+	async function hasNoLivingCharacters(battleWorld) {
 		try {
-			const allCharacters = (_battleWorld.characterList || []).concat(_battleWorld.subList || []);
+			const allCharacters = (battleWorld.characterList || []).concat(battleWorld.subList || []);
 			const livingCharacters = allCharacters.filter(char => {
 				return char != null && Object.keys(char).length > 0;
 			});
@@ -9428,37 +9564,56 @@ function onGameApp() {
 			return false;
 		}
 	}
+	function isCurrentQuestResult(scene, sceneInstanceId) {
+		return cc.director.getRunningScene() === scene &&
+			scene.sceneName === "q_result" && scene.__instanceId === sceneInstanceId;
+	}
+
 	/**
-	 * @description 戰鬥結算時等待資訊載入完成
-	 * @returns {boolean} 載入完成回傳true, 逾時回傳false
+	 * @description 等這個結算場景完成原生初始化，再執行結算後的任務。
 	 */
-	async function waitingQuestInfo() {
+	async function observeQuestResult(scene, entryResult) {
+		if (!scene || _questResultScenes.has(scene)) return;
+		_questResultScenes.set(scene, null);
+		const sceneInstanceId = scene.__instanceId;
+		let timeoutId;
+		const deadline = new Promise(resolve => {
+			timeoutId = setTimeout(() => resolve(false), 31000);
+		});
 		try {
-			let elapsed = 0;
-			const checkInterval = 80;
-			const timeoutLimit = 31000;
-			const busyInterval = 8000;
-			let nextBusyCheck = busyInterval;
-			_questType = cc.director.getRunningScene().quest_type;
-			while (!_questType) {
-				await sleep(checkInterval);
-				elapsed += checkInterval;
-				if (elapsed >= timeoutLimit) {
-					debugLog("q_result:timeout!");
-					return false;
+			const ready = await Promise.race([
+				Promise.resolve(entryResult).then(() => true, error => {
+					debugLog("q_result onSceneEnter: " + error);
+					return deadline;
+				}),
+				deadline
+			]);
+			clearTimeout(timeoutId);
+			if (!ready) {
+				debugLog("q_result:timeout!");
+				const fallbackScene = _questResultScenes.get(scene);
+				if (fallbackScene && cc.director.getRunningScene() === fallbackScene) {
+					await settleUnverifiedBattles();
+					if (cc.director.getRunningScene() === fallbackScene) {
+						await robotRun("onQuestResultTimeout");
+					}
 				}
-				//發出警告
-				if (elapsed >= nextBusyCheck) {
-					debugLog("server busy!");
-					nextBusyCheck += busyInterval;
-				}
-				_questType = cc.director.getRunningScene().quest_type;
+				return;
+			}
+			if (!isCurrentQuestResult(scene, sceneInstanceId)) return;
+			const questType = scene.quest_type || scene.routerParams?.quest_type;
+			if (!questType) return;
+			_questType = questType;
+			if (_autoAPBPEnabled) await refillApBpIfNeeded();
+			if (!isCurrentQuestResult(scene, sceneInstanceId)) return;
+			if (await robotRun("onQuestResult") && isCurrentQuestResult(scene, sceneInstanceId)) {
+				setTimeout(() => onQuestResult(scene, sceneInstanceId), 0);
 			}
 		} catch(error) {
-			debugLog("waitingQuestInfo: " + error);
-			return false;
+			debugLog("observeQuestResult: " + error);
+		} finally {
+			clearTimeout(timeoutId);
 		}
-		return true;
 	}
 	/**
 	 * @description 當場景切換時被觸發的事件
@@ -9476,22 +9631,6 @@ function onGameApp() {
 			sendSceneText(_currentSceneName);
 			//新場景定時器
 			switch (_currentSceneName) {
-				case "q_result"://結算
-					//自動補APBP
-					if (_autoAPBPEnabled) {await refillApBpIfNeeded();}
-					//等待場景完成
-					if (await waitingQuestInfo()) {
-						if (await robotRun("onQuestResult")) {//蘿蔔先攔截
-							setTimeout(onQuestResult, 0);
-						}
-					} else {
-						const tempSceneName = cc?.director?._runningScene?.sceneName;
-						if (tempSceneName && tempSceneName === "q_001") {
-							await settleUnverifiedBattles();//檢查未完成
-							await robotRun("onQuestResultTimeout");//通知蘿蔔逾時
-						}
-					}
-					break;
 				case "q_011"://Raid主頁
 					break;
 				case "q_009"://選擇幻獸與隊伍
@@ -9530,18 +9669,18 @@ function onGameApp() {
 	/**
 	 * @description 戰鬥結算畫面的定時觸發的事件
 	 */
-	async function onQuestResult() {
+	async function onQuestResult(scene, sceneInstanceId) {
 		try {
+			if (!isCurrentQuestResult(scene, sceneInstanceId)) return;
 			//MVP彈窗已被攔截
 			//好友申請自動取消
-			await simulateTouchByPath("Scene(C)/popupLayer/default/default/default/Layer/popup_base/btn_cancel");
+			const cancelButton = await getNodeByPath(scene, "Scene(C)/popupLayer/default/default/default/Layer/popup_base/btn_cancel");
+			if (!isCurrentQuestResult(scene, sceneInstanceId)) return;
+			await simulateTouch(cancelButton);
+			if (!isCurrentQuestResult(scene, sceneInstanceId)) return;
 			//自動連續挑戰有開啟
 			if (_autoRetryEnabled) {
-				const currentScene = cc.director.getRunningScene();
-				let currentSceneName1 = currentScene.sceneName;
-				if (typeof currentSceneName1 === "undefined") {return;}
-				if (currentSceneName1 !== "q_result") {return;}
-
+				const currentScene = scene;
 				switch (_questType) {
 					case "raid"://合作副本
 						//Touch [返回]
@@ -9618,10 +9757,9 @@ function onGameApp() {
 						break;
 				}
 			}
-			let currentSceneName2 = cc.director._runningScene.sceneName;
-			if (typeof currentSceneName2 === "undefined") {return;}
-			if (currentSceneName2 !== "q_result") {return;}
-			setTimeout(onQuestResult, 500);
+			if (isCurrentQuestResult(scene, sceneInstanceId)) {
+				setTimeout(() => onQuestResult(scene, sceneInstanceId), 500);
+			}
 		} catch(error) {
 			debugLog("onQuestResult: " + error);
 		}
