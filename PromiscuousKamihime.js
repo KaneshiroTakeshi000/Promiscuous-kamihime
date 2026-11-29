@@ -259,7 +259,7 @@ function onGameTop() {
 				debugLog("[Error] onGameTopLoad: Game scene loading timed out after 60 seconds.");
 				return;
 			}
-			if (typeof cc === 'undefined' || !cc.director || !cc.director._runningScene) {
+			if (typeof cc === 'undefined' || !cc?.director?.getRunningScene?.()) {
 				setTimeout(onGameTopLoad, 500);
 				return;
 			}
@@ -277,7 +277,7 @@ function onGameTop() {
 			const elapsedTime = Date.now() - _startTime;
 			if (elapsedTime > 10000) return;
 
-			const currentScene = cc?.director?.getRunningScene();
+			const currentScene = typeof cc === 'undefined' ? null : cc?.director?.getRunningScene?.();
 			if (currentScene) {
 				const btnGameStart = currentScene.seekWidgetByName("top_btn_gamestart_mouse_over");
 				if (btnGameStart) {
@@ -1795,7 +1795,7 @@ function onGameApp() {
 	let _playerId = 0;//玩家ID
 	let _playerNickname = "";//玩家暱稱
 	let _isTaskProcessing = false;//任務執行鎖
-	let _runningScene = null;//暫存場景物件
+	let _gameEngineInitialized = false;//避免重複安裝場景監聽與引擎設定
 	let _currentSceneName = "unknown";//現在場景名稱
 	let _currentStage = 0;//現在階段索引
 	let _maxStage = 0;//最大階段
@@ -1819,6 +1819,7 @@ function onGameApp() {
 	//let _lastLoggedDamage = "";//記錄上次印出的傷害訊息,防重覆訊息
 	let _battleLoop = null;//由目前的戰鬥場景持有監控迴圈
 	let _pendingBattleStart = null;
+	const _battleNavigationWaiters = new Set();//等候指定戰鬥進場的導航
 	const BATTLE_LOOP_TIMEOUT = new Error("EXECUTION_HANG_TIMEOUT");
 	const RAID_ACTIVITY_WINDOW_MS = 60000;
 	const RAID_OVERVIEW_ROWS_PER_COLUMN = 15;
@@ -1962,9 +1963,8 @@ function onGameApp() {
 				runTaskSafely(async () => {
 					//取得目前遊戲場景內的節點資料
 					try {
-						if (!cc || !cc.director || !cc.director._runningScene) return;
-						//取得畫面上的按鈕
-						const currentScene = cc.director.getRunningScene() || cc.director._runningScene;
+						const currentScene = typeof cc === 'undefined' ? null : cc?.director?.getRunningScene?.();
+						if (!currentScene) return;
 						await fetchAllNodes(currentScene);
 					} catch (error) {
 						debugLog("getScene: " + error);
@@ -2450,30 +2450,32 @@ function onGameApp() {
 	 */
 	async function initGameEngine() {
 		try {
+			if (_gameEngineInitialized) return;
 			//等待遊戲主頁建立完成
-			if (!cc || !cc.game || !cc.director || !cc.director._runningScene) {
+			if (typeof cc === "undefined" || !cc?.game || !cc.director?.getRunningScene?.()) {
 				setTimeout(initGameEngine, 500);
 				return;
 			}
-			//場景切換事件
-			_runningScene = cc.director._runningScene;
-			//劫持 cc.director 的 _runningScene 屬性
-			Object.defineProperty(cc.director, '_runningScene', {
-				//讀取目前正在運作的遊戲場景
-				get() {
-					return _runningScene;
-				},
-				//切換場景並記錄結算逾時後對應的補救場景
-				set(newScene) {
-					if (newScene?.sceneName === "q_001" && _questResultScenes.get(_runningScene) === null) {
-						_questResultScenes.set(_runningScene, newScene);
+			_gameEngineInitialized = true;
+			const director = cc.director;
+			const originalSetNextScene = director.setNextScene;
+			if (typeof originalSetNextScene === "function") {
+				/** @description 在原生場景切換後比對實例並派送事件。 */
+				director.setNextScene = function (...args) {
+					const previousScene = this.getRunningScene();
+					const result = originalSetNextScene.apply(this, args);
+					const scene = this.getRunningScene();
+					if (scene === previousScene) return result;
+					if (scene?.sceneName === "q_001" && _questResultScenes.get(previousScene) === null) {
+						_questResultScenes.set(previousScene, scene);
 					}
-					_runningScene = newScene;
-					setTimeout(() => {onRunningSceneChanged();}, 0);
-				},
-				configurable: true,
-				enumerable: true
-			});
+					if (scene?.sceneName) setTimeout(onRunningSceneChanged, 0, scene);
+					return result;
+				};
+			} else {
+				debugLog("initGameEngine: cc.director.setNextScene 不可用，無法監聽場景切換");
+			}
+			await sleep(1000);
 			//抓圖模式
 			if (_imageCollector) {
 				//攔截 Cocos2d 的 textureCache
@@ -2887,13 +2889,14 @@ function onGameApp() {
 			getGameLanguage();//獲取遊戲語言
 			await gatItemApBp();//取得補充AP|BP的道具ID
 			//顯示現在場景
-			const currentSceneName = cc.director._runningScene.sceneName;
+			const currentSceneName = cc?.director?.getRunningScene?.()?.sceneName;
 			sendSceneText(currentSceneName ?? "*");
 			debugLog('initialization ok');
 			//日文版的聲音選單
 			if (_language === 0) {
 				await sleep(500);
-				await simulateTouch(cc.director._runningScene.seekWidgetByName("btn_ok"));
+				const button = cc?.director?.getRunningScene?.()?.seekWidgetByName?.("btn_ok");
+				if (button) await simulateTouch(button);
 			}
 		} catch(error) {
 			debugLog("initCacheAndDelay: " + error);
@@ -3527,7 +3530,7 @@ function onGameApp() {
 	}
 	/**
 	 * @description 掃描目前畫面上可見且可點擊的按鈕
-	 * @param {Object} scene - 當前運作的 cc.director._runningScene 物件
+	 * @param {Object} scene - 由 cc.director.getRunningScene() 取得的場景實例
 	 * @returns {Promise<number>} 回傳找到的元件數量
 	 */
 	async function fetchAllNodes(scene) {
@@ -4359,9 +4362,9 @@ function onGameApp() {
 						case "submitOrder":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionStart, 0)};break;
 						case "BattleRescue":break;
 						case "died":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionTrigger, 0)};break;
-						case "onBattleEnd":break;
+						case "onBattleEnd":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionTrigger, 0)};break;
 						case "onQuestResult":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionTrigger, 0)};break;
-						case "onQuestResultTimeout":break;
+						case "onQuestResultTimeout":if (!_isUnionSearching) {_isUnionSearching = true;setTimeout(robotUnionTrigger, 0)};break;
 					}
 					break;
 				case "raidEvent"://自動開啟自己的活動RAID關卡
@@ -5031,20 +5034,13 @@ function onGameApp() {
 			}
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
-			router.navigate("battle", {
+			await navigateAndWaitForBattle(router, {
 				quest_type: targetBattle.quest_type,
 				a_battle_id: targetBattle.a_battle_id,
 				a_player_id: _playerId,
 				a_quest_id: targetBattle.quest_id,
 				is_own_raid: targetBattle.is_own_raid
 			});
-			//等到進場
-			let isTimeout = true;
-			for (let i = 1; i < 150; i++) {
-			 	await sleep(200);
-			 	if (_currentSceneName === "battle"){isTimeout=false;break;} 
-			}
-			if (isTimeout) debugLog("wait timeout");
 			return false;
 		} catch (error) {
 			debugLog("botUnion: " + error);
@@ -5123,20 +5119,13 @@ function onGameApp() {
 			}
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
-			router.navigate("battle", {
+			await navigateAndWaitForBattle(router, {
 				quest_type: targetBattle.quest_type,
 				a_battle_id: targetBattle.a_battle_id,
 				a_player_id: _playerId,
 				a_quest_id: targetBattle.quest_id,
 				is_own_raid: targetBattle.is_own_raid
 			});
-			//等到進場
-			let isTimeout = true;
-			for (let i = 1; i < 150; i++) {
-			 	await sleep(200);
-			 	if (_currentSceneName === "battle"){isTimeout=false;break;} 
-			}
-			if (isTimeout) debugLog("wait timeout");
 			return false;
 		} catch (error) {
 			debugLog("robotUnionTrigger: " + error);
@@ -5615,20 +5604,13 @@ function onGameApp() {
 			//const is_own_raid = response.body.is_own_raid;
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
-			router.navigate("battle", {
+			await navigateAndWaitForBattle(router, {
 				quest_type: item.quest_type,
 				a_battle_id: item.a_battle_id,
 				a_player_id: _playerId,
 				a_quest_id: item.quest_id,
 				is_own_raid: false
-			});
-			//等到進場
-			let isTimeout = true;
-			for (let i = 1; i < 50; i++) {
-			 	await sleep(200);
-			 	if (_currentSceneName === "battle"){isTimeout=false;break;} 
-			}
-			if (isTimeout) debugLog("wait timeout");
+			}, 9_800);
 			return true; 
 		} catch (error) {
 			debugLog("joinPublicRaids: " + error);
@@ -5672,20 +5654,13 @@ function onGameApp() {
 			}
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
-			router.navigate("battle", {
+			await navigateAndWaitForBattle(router, {
 				quest_type: item.quest_type,
 				a_battle_id: item.a_battle_id,
 				a_player_id: _playerId,
 				a_quest_id: item.quest_id,
 				is_own_raid: false
 			});
-			//等到進場
-			let isTimeout = true;
-			for (let i = 1; i < 150; i++) {
-			 	await sleep(200);
-			 	if (_currentSceneName === "battle"){isTimeout=false;break;} 
-			}
-			if (isTimeout) debugLog("wait timeout");
 			return true; 
 		} catch (error) {
 			debugLog("botRescueCode: " + error);
@@ -5903,20 +5878,13 @@ function onGameApp() {
 			//清理關卡快取資訊
 			aQuestInfo.dispose();
 			//進入戰鬥畫面
-			router.navigate("battle", {
+			await navigateAndWaitForBattle(router, {
 				quest_type: aQuestType,
 				a_battle_id: nextBattleId,
 				a_player_id: _playerId,
 				a_quest_id: nextQuestId,
 				is_own_raid: isOwnRaid
 			});
-			//等到進場
-			let isTimeout = true;
-			for (let i = 1; i < 150; i++) {
-			 	await sleep(200);
-			 	if (_currentSceneName === "battle"){isTimeout=false;break;} 
-			}
-			if (isTimeout) debugLog("wait timeout");
 			return true; 
 		} catch (error) {
 			debugLog("launchRaidBattle: " + error);
@@ -5961,20 +5929,13 @@ function onGameApp() {
 			aQuestInfo.dispose();
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
-			router.navigate("battle", {
+			await navigateAndWaitForBattle(router, {
 				quest_type: aQuestType,
 				a_battle_id: nextBattleId,
 				a_player_id: _playerId,
 				a_quest_id: nextQuestId,
 				is_own_raid: isOwnRaid
 			});
-			//等到進場
-			let isTimeout = true;
-			for (let i = 1; i < 150; i++) {
-			 	await sleep(200);
-			 	if (_currentSceneName === "battle"){isTimeout=false;break;} 
-			}
-			if (isTimeout) debugLog("wait timeout");
 			return true; 
 		} catch (error) {
 			debugLog("launchRaidBattleAgain: " + error);
@@ -8782,26 +8743,53 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 等待指定元件啟用
-	 * @param {object} widgetName - 指定的視覺元件
+	 * @description 等待原場景的指定元件出現，離開該場景便停止等待。
+	 * @param {Object} scene - 等待元件的場景實例
+	 * @param {string} widgetName - 指定的視覺元件名稱
 	 * @param {number} [timeout=10000] - 最長等待時間 (ms)
 	 */
-	async function waitForWidget(widgetName, timeout = 10000) {
-		let result = false;
+	async function waitForWidget(scene, widgetName, timeout = 10000) {
 		try {
 			const startTime = Date.now();
-			while (Date.now() - startTime < timeout) {
-				const currentScene = cc.director.getRunningScene();
-				if (currentScene?.seekWidgetByName(widgetName)) {
-					result = true;
-					break;
-				}
+			while (cc.director.getRunningScene() === scene && Date.now() - startTime < timeout) {
+				if (scene.seekWidgetByName(widgetName)) return true;
 				await sleep(100);
 			}
 		} catch(error) {
 			debugLog("waitForWidget: ", error);
 		}
-		return result;
+		return false;
+	}
+	/**
+	 * @description 登記目標戰鬥後發起導航，等待新場景進場或逾時。
+	 * @param {Object} router - 遊戲路由物件
+	 * @param {Object} params - 戰鬥路由參數，包含目標 a_battle_id
+	 * @param {number} [timeoutMs=29800] - 等待進場的期限（毫秒）
+	 * @returns {Promise<boolean>} 確認進場回傳 true，逾時回傳 false；導航錯誤由呼叫端處理。
+	 */
+	async function navigateAndWaitForBattle(router, params, timeoutMs = 29_800) {
+		const waiter = {
+			battleId: String(params.a_battle_id),
+			previousScene: cc.director.getRunningScene(),
+			resolve: null
+		};
+		let timeoutId;
+		try {
+			//等待進場事件、導航錯誤或逾時
+			const entered = await new Promise((resolve, reject) => {
+				waiter.resolve = resolve;
+				_battleNavigationWaiters.add(waiter);
+				//結束未確認進場的等待
+				timeoutId = setTimeout(() => resolve(false), timeoutMs);
+				//導航成功時仍等進場事件，導航錯誤則交由呼叫端處理。
+				void Promise.resolve(router.navigate("battle", params)).catch(reject);
+			});
+			if (!entered) debugLog(`wait timeout: battle ${waiter.battleId}`);
+			return entered;
+		} finally {
+			clearTimeout(timeoutId);
+			_battleNavigationWaiters.delete(waiter);
+		}
 	}
 	/**
 	 * @description 初始化關卡資料，並啟動這個戰鬥場景的監控。
@@ -8826,6 +8814,10 @@ function onGameApp() {
 			const shouldRunOpening = isNewBattle && battleUpdateData(battleWorld);
 			loop = startBattleLoop(scene, sceneInstanceId, battleWorld, shouldRunOpening);
 			if (!loop) return;
+			const navigationBattleId = battleId == null ? null : String(battleId);
+			for (const waiter of _battleNavigationWaiters) {
+				if (waiter.battleId === navigationBattleId && waiter.previousScene !== scene) waiter.resolve(true);
+			}
 			await attackButtonHook();
 			assertBattleLoopActive(loop);
 		} catch(error) {
@@ -8958,6 +8950,7 @@ function onGameApp() {
 			_battleWorld = battleWorld;
 			if (battleWorld?.battleUI) {
 				updateRaidOverview(loop, battleWorld);
+				//執行受逾時與場景中止控制的戰鬥決策
 				const loopResult = await withTimeout(
 					/*執行受逾時與場景中止控制的戰鬥決策*/ () => processCoreBattleLogic(loop, battleWorld),
 					loop.controller,
@@ -9176,7 +9169,7 @@ function onGameApp() {
 			if ((battleWorld.enemyList || []).length === 0) return;
 
 			const characterList = battleWorld.characterList || [];
-			const jobIndex = characterList.findIndex(/*辨識目前前排的英靈*/ character => character?.isJob);
+			const jobIndex = characterList.findIndex(/*辨識目前的英靈*/ character => character?.isJob);
 			const turn = { loop, battleWorld, characterList, jobIndex };
 			switch (characterList[jobIndex]?.id) {
 				case 43://愛迪生
@@ -9209,9 +9202,7 @@ function onGameApp() {
 	function processXiangYuBattleTurn(turn) {
 		return processGeneralBattleTurn(turn, {
 			soulSkillPriorities: { 0: 10 },
-			/**
-			 * @description 讀取項羽當前的士魂層數，準備本輪的蓄魂判斷。
-			 */
+			//讀取項羽當前的士魂層數，準備本輪的蓄魂判斷。
 			prepareSkillPriority() {
 				const { battleWorld, jobIndex } = turn;
 				let warriorSpiritLevel = 0;
@@ -9976,7 +9967,8 @@ function onGameApp() {
 		return processGeneralBattleTurn(turn, {
 			prepareSkillPriority() {
 				//保留通用治療與攻擊技能，將亡靈與能量技能交給賴光戰法
-				return /*保留 1 技、2C、3C 和能量相關技能給專屬決策*/ (character, skill, priority) => {
+				return (character, skill, priority) => {
+					//保留 1 技、2C、3C 和能量相關技能給專屬決策
 					if (character === job && [firstSkill, ghostSkill, teamBurstSkill].includes(skill)) return 99;
 					const description = skill.getAbilityData?.()?.description ?? skill._abilityData?.description ?? "";
 					if (getHimeBurstGaugeEffect(character, skill) ||
@@ -9999,15 +9991,14 @@ function onGameApp() {
 	function readYorimitsuGhostCount(battleWorld, jobIndex) {
 		const effects = battleWorld.battleStatus?._partyMembers?.[jobIndex]?.status_effects;
 		if (!Array.isArray(effects)) return null;
-		for (const effect of effects) {
-			const data = battleWorld.statusEffectList?.[effect?.id];
-			const descriptions = [effect?.name, data?.getDescription?.(), effect?.description];
-			if (!descriptions.some(/*比對亡靈的狀態名稱*/ description =>
-				typeof description === "string" && /^\s*(?:亡[霊靈灵]|ghosts?)(?=$|[\s:：()（）\d])/i.test(description))) continue;
+		for (const entry of effects) {
+			//遊戲會取陣列中的最後一筆作為目前狀態。
+			const effect = Array.isArray(entry) ? entry[entry.length - 1] : entry;
+			if (effect?.id !== 1126) continue;
 			const level = effect.level;
-			if (Number.isInteger(level) && level >= 0) return level;
+			return Number.isInteger(level) && level >= 0 ? level : null;
 		}
-		return null;
+		return 0;
 	}
 	/**
 	 * @description 檢查技能是否能入列且本回合尚未提交。
@@ -10144,51 +10135,23 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 當場景切換時被觸發的事件
+	 * @description 處理仍在使用中的新場景，並啟動該場景的後續動作。
+	 * @param {Object} scene - 切換後的場景實例
 	 */
-	async function onRunningSceneChanged() {
+	async function onRunningSceneChanged(scene) {
 		try {
-			if (!cc.director._runningScene) {return;}
-			let currentSceneName = cc.director._runningScene.sceneName;
-			if (!currentSceneName) return;//忽略戰鬥場景
-			if (currentSceneName === _currentSceneName) {
-				debugLog(`skipping duplicate scene event: ${currentSceneName}`);
-				return;//防止重複觸發
+			if (cc.director.getRunningScene() !== scene) return;
+			const sceneName = scene.sceneName;
+			if (sceneName !== _currentSceneName) {
+				_currentSceneName = sceneName;
+				sendSceneText(sceneName);
 			}
-			_currentSceneName = currentSceneName;
-			sendSceneText(_currentSceneName);
-			//新場景定時器
-			switch (_currentSceneName) {
-				case "q_011"://Raid主頁
-					break;
-				case "q_009"://選擇幻獸與隊伍
-					await waitForWidget("label_to_quest");
-					setTimeout(onQuestSummonSelection, 0);
-					break;
-				case "q_002"://選擇幻獸與隊伍
-					await waitForWidget("label_to_quest");
-					setTimeout(onQuestSummonSelection, 0);
-					break;
-				case "ev_000"://活動
-					break;
-				case "my_001"://主畫面
-					break;
-				case "ga_000"://轉蛋
-					break;
-				case "q_006_007_008"://尋找合作副本
-					break;
-				case "q_011"://一般raid
-					break;
-				case "ra_002"://活動raid
-					break;
-				case "q_001"://主線
-					setTimeout(onQuestResultMainStory, 0);
-					break;
-				case "q_special_top"://素材,屬性,飾品
-					break;
-				default:
-					//進入未處理的場景
-					break;
+			if (sceneName === "q_002" || sceneName === "q_009") {
+				if (await waitForWidget(scene, "label_to_quest") && cc.director.getRunningScene() === scene) {
+					await onQuestSummonSelection(scene);
+				}
+			} else if (sceneName === "q_001") {
+				await onQuestResultMainStory(scene);
 			}
 		} catch(error) {
 			debugLog("onRunningSceneChanged: " + error);
@@ -10293,15 +10256,15 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 定期檢查主線劇情的對話框按鈕,並點擊
+	 * @description 在同一個主線場景內定期檢查並點擊對話框按鈕。
 	 */
-	async function onQuestResultMainStory() {
+	async function onQuestResultMainStory(scene) {
 		try {
-			await simulateTouchByPath("Scene(C)/popupLayer/default/default/default/Layer/popup_base/btn_node/blue_btn")
-			let currentSceneName = cc.director._runningScene.sceneName;
-			if (typeof currentSceneName === "undefined") return;
-			if (currentSceneName !== "q_001") return;
-			setTimeout(onQuestResultMainStory, 2000);
+			if (cc.director.getRunningScene() !== scene) return;
+			const button = await getNodeByPath(scene, "Scene(C)/popupLayer/default/default/default/Layer/popup_base/btn_node/blue_btn");
+			if (cc.director.getRunningScene() !== scene) return;
+			await simulateTouch(button);
+			if (cc.director.getRunningScene() === scene) setTimeout(onQuestResultMainStory, 2000, scene);
 		} catch(error) {
 			debugLog("onQuestResultMainStory: " + error);
 		}	
@@ -10315,7 +10278,7 @@ function onGameApp() {
 			_battleWorld = kh.createInstance("battleWorld");
 			const battleUI = _battleWorld?.battleUI;
 			if(battleUI) return true;
-			let currentSceneName = cc.director._runningScene?.sceneName;
+			const currentSceneName = cc.director.getRunningScene()?.sceneName;
 			if (!currentSceneName) return true;
 			if (currentSceneName === "q_002" || currentSceneName === "q_009") {
 				return false;
@@ -10327,38 +10290,31 @@ function onGameApp() {
 		}	
 	}
 	/**
-	 * @description 選擇幻獸畫面的定期觸發事件
+	 * @description 在同一個選幻獸場景內定期選擇支援幻獸並加入戰鬥。
 	 */
-	async function onQuestSummonSelection() {
+	async function onQuestSummonSelection(scene) {
 		try {
+			if (cc.director.getRunningScene() !== scene) return;
 			if (_isAutoDeployEnabled) {
-				if (await isBattlingQ29()) return;
+				if (await isBattlingQ29() || cc.director.getRunningScene() !== scene) return;
 				if ((Date.now() - _battleStartTime) < 20000) return;
 				//自動選擇幻獸與隊伍進場
-				const currentScene = cc.director.getRunningScene();
-				const labelToQuest = currentScene?.seekWidgetByName("label_to_quest");
-				if (labelToQuest.isVisible()) {
-					//Touch[加入]
-					if (await simulateTouch(currentScene.seekWidgetByName("btn_blue"))) {
-						//debugLog("onQuestSummonSelection Touch join!");
+				const labelToQuest = scene.seekWidgetByName("label_to_quest");
+				if (labelToQuest?.isVisible()) {
+					if (await simulateTouch(scene.seekWidgetByName("btn_blue"))) {
 						await sleep(2000);
 					}
-				} else {
-					// Touch [第一支支援幻獸]
-					if (await simulateTouch(currentScene.seekWidgetByName("supportlist_base"))) {
-						//debugLog("onQuestSummonSelection Touch support!");
-						await sleep(50);
-						if (await simulateTouch(currentScene.seekWidgetByName("btn_blue"))) {
-							//debugLog("onQuestSummonSelection Touch join!");
-							await sleep(2000);
-						}
+				} else if (labelToQuest && await simulateTouch(scene.seekWidgetByName("supportlist_base"))) {
+					await sleep(50);
+					if (cc.director.getRunningScene() !== scene) return;
+					if (await simulateTouch(scene.seekWidgetByName("btn_blue"))) {
+						await sleep(2000);
 					}
-					
 				}
 			}
-			if ((Date.now() - _battleStartTime) < 20000) return;
-			if (await isBattlingQ29()) return;
-			setTimeout(onQuestSummonSelection, 1000);
+			if (cc.director.getRunningScene() !== scene || (Date.now() - _battleStartTime) < 20000) return;
+			if (await isBattlingQ29() || cc.director.getRunningScene() !== scene) return;
+			setTimeout(onQuestSummonSelection, 1000, scene);
 		} catch(error) {
 			debugLog("onQuestSummonSelection: " + error);
 		}			
