@@ -1824,6 +1824,7 @@ function onGameApp() {
 	const RAID_ACTIVITY_WINDOW_MS = 60000;
 	const RAID_OVERVIEW_ROWS_PER_COLUMN = 15;
 	const _questResultScenes = new WeakMap();//結算場景與它直接轉往的逾時補救場景
+	let _questSummonSelection = null;//目前選幻獸場景的自動部署進度
 
 	//daily robot資料區
 	let _isDailySearching = false;//避免重復執行
@@ -1878,7 +1879,6 @@ function onGameApp() {
 	const _httpQueue = [];//建立一個存放送出的Http字串的佇列
 	let _isProcessingHttpQueue = false;//標記目前是否正在處理佇列中，避免重複觸發
 	let _battleStartInfo = null;//前一場戰鬥的啟動資訊,{url:?,Json:?}
-	let _battleStartTime = 0;//前一場戰鬥的啟動時間,避免連續點擊加入戰鬥
 	const _imageCollector = false;//要抓遊戲裡的圖才打開,避免拖累遊戲
 	const _interceptedImageUrls = new Set();//記錄攔截到的圖片網址
 	/** 
@@ -1994,6 +1994,11 @@ function onGameApp() {
 			});
 			GM_addValueChangeListener("isAutoDeployEnabled", function(key, oldValue, newValue, remote) {
 				_isAutoDeployEnabled = newValue;//自動選擇幻獸與隊伍進場
+				if (!newValue) {
+					cancelQuestSummonSelectionCheck();
+				} else if (typeof cc !== "undefined") {
+					void onQuestSummonSelection(cc.director?.getRunningScene?.());
+				}
 			});
 			GM_addValueChangeListener("isAutoRetryEnabled", function(key, oldValue, newValue, remote) {
 				_autoRetryEnabled = newValue;//自動連續挑戰
@@ -2466,6 +2471,10 @@ function onGameApp() {
 					const result = originalSetNextScene.apply(this, args);
 					const scene = this.getRunningScene();
 					if (scene === previousScene) return result;
+					if (_questSummonSelection?.scene === previousScene) {
+						cancelQuestSummonSelectionCheck();
+						_questSummonSelection = null;
+					}
 					if (scene?.sceneName === "q_001" && _questResultScenes.get(previousScene) === null) {
 						_questResultScenes.set(previousScene, scene);
 					}
@@ -2790,26 +2799,225 @@ function onGameApp() {
 				loggerPrototype.reportWidgetUserOperationRaw = loggerPrototype.reportWidgetUserOperation;
 				loggerPrototype.reportWidgetUserOperation = function(actionType, widgetNode) {};
 			}
-			//飾品效果使用文字顯示
-			const origAccessoryCardSetData = kh.CoreCardAccessoryUI.prototype.setData;
-			kh.CoreCardAccessoryUI.prototype.setDataRaw = kh.CoreCardAccessoryUI.prototype.setData;
-			//設定飾品卡資料並清除完整顯示模式中的附加文字標籤
-			kh.CoreCardAccessoryUI.prototype.setData = function (record, sortCondition, componentName) {
-				origAccessoryCardSetData.apply(this, arguments);
-				if (this._currentActionName !== this.ACTION_NAME_FULL) return;
-				//清空新增的文字標籤
-				const nodeNameExp = /^status_label_/;
-				this.uiNode.seekWidgets((node) => {
-					if (nodeNameExp.test(node.getName())) {
-						node.setText("");
-						node.setVisible(false);
-					}
-				});
-			}
+			// //飾品效果使用文字顯示
+			// const origAccessoryCardSetData = kh.CoreCardAccessoryUI.prototype.setData;
+			// kh.CoreCardAccessoryUI.prototype.setDataRaw = kh.CoreCardAccessoryUI.prototype.setData;
+			// //設定飾品卡資料並清除完整顯示模式中的附加文字標籤
+			// kh.CoreCardAccessoryUI.prototype.setData = function (record, sortCondition, componentName) {
+			// 	origAccessoryCardSetData.apply(this, arguments);
+			// 	if (this._currentActionName !== this.ACTION_NAME_FULL) return;
+			// 	//清空新增的文字標籤
+			// 	const nodeNameExp = /^status_label_/;
+			// 	this.uiNode.seekWidgets((node) => {
+			// 		if (nodeNameExp.test(node.getName())) {
+			// 			node.setText("");
+			// 			node.setVisible(false);
+			// 		}
+			// 	});
+			// }
+			//武器效果使用文字顯示
+			initWeaponEffectHover();
 			setTimeout(initCacheAndDelay, 1200);
 			debugLog('initialization part4 starting...');
 		} catch(error) {
 			debugLog("initBattleObservers: " + error);
+		}
+	}
+	/**
+	 * @description 在武器卡與編成武器上顯示滑鼠提示，沿用遊戲的武器技能資料。
+	 */
+	function initWeaponEffectHover() {
+		const weaponCard = kh.CoreCardWeaponUI?.prototype;
+		if (typeof weaponCard?.setData !== "function" || !cc.eventManager || !document.body) return;
+
+		const bindings = new WeakMap();
+		const detailsCache = new WeakMap();
+		const tooltip = document.createElement("div");
+		tooltip.hidden = true;
+		tooltip.setAttribute("role", "tooltip");
+		Object.assign(tooltip.style, {
+			position: "fixed", zIndex: "10000", pointerEvents: "none", boxSizing: "border-box",
+			maxWidth: "min(360px, calc(100vw - 16px))", maxHeight: "calc(100vh - 16px)", overflow: "hidden",
+			padding: "8px 10px", background: "#201b16", color: "#fff4dd", border: "1px solid #bca171",
+			borderRadius: "4px", boxShadow: "0 3px 10px #0009", font: "13px/1.45 sans-serif",
+			whiteSpace: "pre-line", overflowWrap: "anywhere"
+		});
+		document.body.appendChild(tooltip);
+
+		let hovering = null;
+		const handledMoves = new WeakSet();
+		let pointerX = 0;
+		let pointerY = 0;
+		window.addEventListener("mousemove", event => {
+			pointerX = event.clientX;
+			pointerY = event.clientY;
+			if (cc._canvas && event.target !== cc._canvas) hideTooltip();
+			if (!tooltip.hidden) positionTooltip();
+		}, true);
+		window.addEventListener("pointerdown", hideTooltip, true);
+		window.addEventListener("wheel", hideTooltip, { capture: true, passive: true });
+		window.addEventListener("blur", hideTooltip);
+		cc._canvas?.addEventListener("mouseleave", hideTooltip);
+		kh.createInstance("notificationCenter").addEventListener("popupOpen", hideTooltip);
+
+		const originalSetData = weaponCard.setData;
+		weaponCard.setData = function (record) {
+			const result = originalSetData.apply(this, arguments);
+			bindWeapon(this.getResult()?.seekWidgetByName(this.IMG_NODE_NAME), record);
+			return result;
+		};
+		// 一部分編成卡片直接設定圖片，從原生編成繪製器取得該格的武器資料。
+		const weaponParty = window.PartySelection?.WeaponParty;
+		if (typeof weaponParty?.render === "function") {
+			const originalRender = weaponParty.render;
+			weaponParty.render = function (root, party) {
+				const result = originalRender.apply(this, arguments);
+				bindWeapon(root.seekWidgetByName("partymain_weapon")?.seekWidgetByName("illustzoom_weapon"), party?.main_weapon);
+				for (let index = 0; index < 9; index++) {
+					const slot = root.seekWidgetByName(`corecard_weapon_ui_sub_${index}`);
+					const record = party?.weapons?.find(weapon => weapon?.order_number === index + 1);
+					bindWeapon(slot?.seekWidgetByName("weapon_img"), record);
+				}
+				return result;
+			};
+		}
+		function bindWeapon(image, record) {
+			if (!image) return;
+			const hasWeapon = record && (record.a_weapon_id > 0 || record.weapon_id > 0 || Array.isArray(record.skills));
+			let binding = bindings.get(image);
+			if (!binding) {
+				if (!hasWeapon) return;
+				binding = { record: null, listener: null };
+				bindings.set(image, binding);
+				const originalExit = image.onExit;
+				image.onExit = function () {
+					if (hovering?.image === image) hideTooltip();
+					return originalExit?.apply(this, arguments);
+				};
+			}
+			if (hovering?.image === image) hideTooltip();
+			binding.record = hasWeapon ? record : null;
+			if (!binding.record || binding.listener?._isRegistered()) return;
+			binding.listener = cc.EventListener.create({
+				event: cc.EventListener.MOUSE,
+				onMouseMove(event) {
+					const location = event.getLocation();
+					if (!binding.record || !isWeaponHit(image, location)) {
+						if (hovering?.image === image) hideTooltip();
+						return;
+					}
+					//同一事件按畫面前後順序派送，只採最上方的有資料武器。
+					if (handledMoves.has(event)) return;
+					handledMoves.add(event);
+					if (hovering?.image === image) {
+						hovering.location = location;
+						return;
+					}
+					hideTooltip();
+					const hover = { image, location, record: binding.record };
+					hovering = hover;
+					hover.timer = setTimeout(() => showWeapon(hover), 700);
+				}
+			});
+			cc.eventManager.addListener(binding.listener, image);
+		}
+
+		function isWeaponHit(image, location) {
+			const inside = image.hitTest?.(location) ?? cc.rectContainsPoint(
+				cc.rect(0, 0, image.width, image.height), image.convertToNodeSpace(location)
+			);
+			if (!inside || image.isClippingParentContainsPoint?.(location) === false) return false;
+			const popupLayer = cc.director?.getRunningScene()?.popupLayer;
+			let coveringPopup = popupLayer?.getChildren().findLast(node => node._isOpened && node.isVisible());
+			for (let node = image; node; node = node.getParent()) {
+				if (!node.isVisible()) return false;
+				if (node === coveringPopup) coveringPopup = null;
+			}
+			return !coveringPopup;
+		}
+
+		function hideTooltip() {
+			clearTimeout(hovering?.timer);
+			hovering = null;
+			tooltip.hidden = true;
+		}
+
+		function positionTooltip() {
+			tooltip.style.left = `${Math.max(8, Math.min(pointerX + 14, window.innerWidth - tooltip.offsetWidth - 8))}px`;
+			const top = pointerY + 18 + tooltip.offsetHeight > window.innerHeight ? pointerY - tooltip.offsetHeight - 12 : pointerY + 18;
+			tooltip.style.top = `${Math.max(8, top)}px`;
+		}
+
+		async function showWeapon(hover) {
+			if (hovering !== hover) return;
+			if (!isWeaponHit(hover.image, hover.location)) return hideTooltip();
+			const { record } = hover;
+			const owned = record.a_weapon_id > 0;
+			const id = owned ? record.a_weapon_id : record.weapon_id;
+			const skills = getWeaponSkills(record);
+			const hasDetails = record.burst?.description && record.skills != null && skills.every(skill => skill.description);
+			if (hasDetails || !(id > 0) || !_httpClient) {
+				renderWeapon(record);
+				return;
+			}
+			const cached = detailsCache.get(record);
+			const request = cached?.id === id && cached.owned === owned && cached.expiresAt > Date.now() ?
+				cached.request : loadWeaponDetails(record, owned, id);
+			renderWeapon(record, "讀取武器效果…");
+			let details;
+			try {
+				details = await request;
+			} catch {
+				if (detailsCache.get(record)?.request === request) detailsCache.delete(record);
+				if (hovering === hover) {
+					if (isWeaponHit(hover.image, hover.location)) renderWeapon(record, "無法讀取武器效果");
+					else hideTooltip();
+				}
+				return;
+			}
+			if (hovering !== hover) return;
+			if (isWeaponHit(hover.image, hover.location)) renderWeapon({ ...record, ...details });
+			else hideTooltip();
+		}
+
+		function loadWeaponDetails(record, owned, id) {
+			const path = owned ? "a_weapons" : "weapons";
+			const request = Promise.resolve().then(() => _httpClient.get({
+				url: `${kh.env.urlRoot}/${path}/${id}`
+			}, "unblock")).then(response => response?.body);
+			detailsCache.set(record, { id, owned, request, expiresAt: Date.now() + 60000 });
+			return request;
+		}
+
+		function renderWeapon(record, message) {
+			const skills = getWeaponSkills(record);
+			const burst = record.burst;
+			if (skills.length === 0 && !burst?.name && !burst?.description && !message) return hideTooltip();
+			tooltip.replaceChildren();
+			const title = document.createElement("strong");
+			title.textContent = record.name || "武器效果";
+			title.style.color = "#ffe0a1";
+			tooltip.appendChild(title);
+			for (const skill of skills) {
+				const level = skill.level ?? record.skill_level;
+				appendEffect([skill.name, level > 0 ? `Lv. ${level}` : ""].filter(Boolean).join(" "), skill.description);
+			}
+			if (burst?.name || burst?.description) appendEffect(`爆裂${burst.name ? ` · ${burst.name}` : ""}`, burst.description);
+			if (message) appendEffect("", message);
+			tooltip.hidden = false;
+			positionTooltip();
+		}
+
+		function getWeaponSkills(record) {
+			return Object.values(record.skills ?? {}).filter(skill => skill?.name || skill?.description);
+		}
+
+		function appendEffect(name, description) {
+			const row = document.createElement("div");
+			row.style.marginTop = "4px";
+			const text = typeof description === "string" ? description.replace(/<br\s*\/?>/gi, "\n").trim() : "";
+			row.textContent = [name, text].filter(Boolean).join("\n");
+			tooltip.appendChild(row);
 		}
 	}
 	/**
@@ -3795,11 +4003,9 @@ function onGameApp() {
 					const urlPatternJoin = /^\/a_battles\/\d+$/;
 					if (urlPatternSelf.test(requestObj.url)) {
 						//自開關卡
-						_battleStartTime = Date.now();
 						_battleStartInfo = requestObj;
 					} else if (urlPatternJoin.test(requestObj.url)) {
 						//別人的關卡
-						_battleStartTime = Date.now();
 						_battleStartInfo = null;//先不紀錄
 					}
 				}				
@@ -4607,8 +4813,8 @@ function onGameApp() {
 			if (_raidEventID === 0) {
 				await runMainQuest642();//主線關卡
 			} else {
-				//40% 打raid event，60% 打主線關卡
-				if (Math.random() < 0.4) {
+				//50% 打raid event，50% 打主線關卡
+				if (Math.random() < 0.5) {
 					await runRaidEvent();//raid event
 				} else {
 					await runMainQuest642();//主線關卡
@@ -4649,7 +4855,7 @@ function onGameApp() {
 				}
 			}
 			await executeFreeGacha();//每日免費10連
-			await executeLuckGacha();//每日試運3連
+			//await executeLuckGacha();//每日試運3連
 			await refreshDailyQuests();//檢查戰鬥任務
 			//開始執行任務
 			debugLog("mission count: " + _dailyQuests.length);
@@ -4708,7 +4914,9 @@ function onGameApp() {
 				}
 				return false;
 			}
-			debugLog("the daily robot is asleep")
+			await claimMissionRewards();//領取任務獎勵
+			await collectAllPresents();//領取禮物箱
+			debugLog("the daily robot is asleep");
 			sendRobotStrike();
 			return true;
 		} catch (error) {
@@ -8672,14 +8880,14 @@ function onGameApp() {
 	/**
 	 * @description 自動選擇幻獸攻擊
 	 */
-	async function battleAutoSummon() {
+	async function battleAutoSummon(canSummon = () => true) {
 		try {
 			if (_battleWorld.battleUI.SummonButton && _battleWorld.battleUI.SummonButton._widget && _battleWorld.battleUI.SummonButton._widget.isEnabled()) {
 				if (_battleWorld.battleUI.SummonPanelGroup) {
 					const panelList = _battleWorld.battleUI.SummonPanelGroup.panelList;
 					//簡易版,使用第一支能用的幻獸
 					for (const summon of panelList) {
-						if (summon.isUsable()) {
+					if (summon.isUsable() && canSummon(summon)) {
 							//識別幻獸
 							//_battleWorld.summonList[summon.index].id
 							//招喚幻獸
@@ -8741,24 +8949,6 @@ function onGameApp() {
 		} catch (error) {
 			return false;
 		}
-	}
-	/**
-	 * @description 等待原場景的指定元件出現，離開該場景便停止等待。
-	 * @param {Object} scene - 等待元件的場景實例
-	 * @param {string} widgetName - 指定的視覺元件名稱
-	 * @param {number} [timeout=10000] - 最長等待時間 (ms)
-	 */
-	async function waitForWidget(scene, widgetName, timeout = 10000) {
-		try {
-			const startTime = Date.now();
-			while (cc.director.getRunningScene() === scene && Date.now() - startTime < timeout) {
-				if (scene.seekWidgetByName(widgetName)) return true;
-				await sleep(100);
-			}
-		} catch(error) {
-			debugLog("waitForWidget: ", error);
-		}
-		return false;
 	}
 	/**
 	 * @description 登記目標戰鬥後發起導航，等待新場景進場或逾時。
@@ -8835,7 +9025,12 @@ function onGameApp() {
 				assertBattleLoopActive(loop);
 			}
 			if (_autoSummonEnabled) {
-				await battleAutoSummon();
+				const autoState = battleWorld.autoScenarioHandler?._stateHandler?.getViewState?.()?.STATE ?? 0;
+				const job = battleWorld.characterList?.find(character => character?.isJob);
+				const useYorimitsuPlan = _autoAttackEnabled && autoState === 0 &&
+					getYorimitsuSkillSet(battleWorld, job, battleWorld.characterList?.indexOf(job));
+				await battleAutoSummon(useYorimitsuPlan ?
+					summon => !isYorimitsuGaugeSummon(battleWorld, summon) : undefined);
 				assertBattleLoopActive(loop);
 			}
 			if (_questType === "raid") {
@@ -9366,7 +9561,9 @@ function onGameApp() {
 	/**
 	 * @description 依裝備、技能、道具及戰況選擇本輪動作，並套用英靈專屬的優先級。
 	 */
-	async function processGeneralBattleTurn(turn, { soulSkillPriorities, prepareSkillPriority, burstOnAttack } = {}) {
+	async function processGeneralBattleTurn(turn, {
+		soulSkillPriorities, prepareSkillPriority, burstOnAttack, canSummon, onSkillAttempt
+	} = {}) {
 		const { loop, battleWorld, characterList, jobIndex } = turn;
 		const queuedAbilities = [];
 		const isParacelsus = characterList[jobIndex]?.id === 39;
@@ -9390,16 +9587,17 @@ function onGameApp() {
 			//5. 存在5022青龍時,檢查隊伍HP
 
 			//簡易版,使用第一個能用的幻獸
-			const targetSummon = summonList.find(/* 找出召喚面板中第一隻可用的幻獸*/ summon => summon.isUsable());
+			const targetSummon = summonList.find(/* 找出召喚面板中第一隻可用的幻獸*/ summon =>
+				summon.isUsable() && (!canSummon || canSummon(summon)));
 			//招喚幻獸
 			if (targetSummon) {
 				try {
 					//排入駐列招喚幻獸
 					const bufferedInput = kh.createInstance("SummonBufferedInput", [targetSummon.index]);
 					await bufferedInput.execute();
-					assertBattleLoopActive(loop);
 					//不排入駐列直接招喚幻獸
 					//await battleWorld.summonAttackExecute(targetSummon.index);
+					assertBattleLoopActive(loop);
 					//切換階段後有時候會顯示錯誤
 					if (battleWorld.stage._currentStage > 1) {
 						await sleep(100);
@@ -9420,7 +9618,7 @@ function onGameApp() {
 				return;
 			}
 		}
-		const adjustSkillPriority = prepareSkillPriority?.();
+		const adjustSkillPriority = prepareSkillPriority?.(needRecover);
 		const abilityList = battleWorld.characterAbilityList;
 		let characterCount = 0;
 		for (let i = 0; i < characterList.length; i++) {
@@ -9560,6 +9758,7 @@ function onGameApp() {
 					}
 					try {
 						//排入駐列施放技能
+						onSkillAttempt?.(character, abilityPos);
 						const bufferedInput = kh.createInstance("AbilityBufferedInput", [character, abilityPos, attackTargetPos, targetChara]);
 						await bufferedInput.execute();
 						//不排入駐列直接施放技能
@@ -9816,9 +10015,9 @@ function onGameApp() {
 			return false;
 		}
 	}
-	// 依神姬 ID 與從零開始的技能索引查找已核對的直接充能技。
-	// 依序記錄作用範圍、可確認的充能量及各語系的技能名稱。
-	// 立即可發動 Burst 以補足 100 門檻計算，未提供數值時使用 null。
+	//依神姬 ID 與從零開始的技能索引查找已核對的直接充能技。
+	//依序記錄作用範圍、可確認的充能量及各語系的技能名稱。
+	//立即可發動 Burst 以補足 100 門檻計算，未提供數值時使用 null。
 	const HIME_BURST_GAUGE_EFFECTS = {
 		"5001:1": ["party",null,["サン・ミシェル+","聖米歇爾+","San Michel+"]],
 		"5006:1": ["ally",null,["ラブバラード+","愛之歌謠+","Love Ballad+"]],
@@ -9842,7 +10041,7 @@ function onGameApp() {
 		"5079:0": ["party",null,["ディールエネルゲイア+","實現論點+","Deal Energie+"]],
 		"5082:0": ["self",null,["煩焼烈火++","煩燒烈火++","Conflagration++"]],
 		"5085:2": ["self",null,["フォーシブパルション","暈眩追擊","Forced Partition"]],
-		"5092:1": ["party",null,["サン・ミシェル++","聖米歇爾++","San Michel++"]],
+		"5092:1": ["party",20,["サン・ミシェル++","聖米歇爾++","San Michel++"], { preBurst: true }],
 		"5102:2": ["self",null,["ソウルサティエティー","靈魂饜足","Soul Satiety"]],
 		"5104:2": ["self",100,["キングリーベル+","君權神授+","Kingly Bell+"]],
 		"5105:0": ["self",null,["メルトテンプレチャー+","融化高溫+","Melt Temperature+"]],
@@ -9881,7 +10080,9 @@ function onGameApp() {
 		"5315:0": ["party",null,["戦術運用システム+","戰術運用系統+","Tactical Operation System+"]],
 		"5325:2": ["self",null,["ソウルサティエティー+","靈魂饜足+","Soul Satiety+"]],
 		"5326:0": ["self",null,["尽忠報刃+","盡忠報刃+","Loyalty and the Blade+"]],
-		"5487:1": ["party",null,["ディヴァインウィング+","神聖之翼+","Divine Wing+"]],
+		"5487:1": ["party",10,["ディヴァインウィング+","神聖之翼+","Divine Wing+"], { preBurst: true }],
+		"5487:3": ["party",200,["[HELIX]ニケ","[HELIX]尼凱","[HELIX] Nike"], { element: 0, cleanse: true, oncePerBattle: true }],
+		"5489:3": ["party",200,["[HELIX]バアル","[HELIX]巴爾","[HELIX] Baal"], { element: 2, oncePerBattle: true }],
 		"5517:0": ["party",null,["準備はできてますかー!?+","準備好了嗎——!?+","Are You Ready—!?+"]],
 		"9002:2": ["party",null,["クティノスアギオ","神獸之威","Ktenos Agio"]],
 	};
@@ -9889,7 +10090,7 @@ function onGameApp() {
 	 * @description 依神姬 ID、技能索引及當前裝備的技能名稱，辨識已核對的 SSR 直接充能效果。
 	 * @param {object} character - 當前前排角色。
 	 * @param {object} skill - 遊戲引擎中的技能物件。
-	 * @returns {{scope: string, amount: (number|null)} | null} 作用範圍與可確認的充能量。
+	 * @returns {object|null} 作用範圍、已確認的充能量與額外用途。
 	 */
 	function getHimeBurstGaugeEffect(character, skill) {
 		if (!character || character.isJob || !skill) return null;
@@ -9899,84 +10100,137 @@ function onGameApp() {
 
 		const data = skill.getAbilityData?.() ?? skill._abilityData;
 		const name = data?.name;
-		const [scope, amount, names] = effect;
+		const [scope, amount, names, traits] = effect;
 		if (typeof name !== "string" || !names.includes(name.normalize("NFKC").trim())) return null;
-		return { scope, amount };
+		return { scope, amount, ...traits };
+	}
+	/** @description 辨識目前裝備的是賴光 2C、3C。 */
+	function getYorimitsuSkillSet(battleWorld, job, jobIndex) {
+		if (job?.id !== 40) return null;
+		const skills = battleWorld.characterAbilityList?.[jobIndex] || [];
+		const [firstSkill, ghostSkill, teamBurstSkill] = skills;
+		if (!["雷上動・破邪", "雷上动・破邪", "Thunder Bow Haja"].includes(readYorimitsuSkillName(ghostSkill)) ||
+			!["無我天翔", "无我天翔", "Selfless Soar"].includes(readYorimitsuSkillName(teamBurstSkill))) return null;
+		return { firstSkill, ghostSkill, teamBurstSkill };
 	}
 	/**
 	 * @description 依前排能量與亡靈狀態執行賴光 2C、3C 的全隊 Burst 戰法。
 	 */
 	async function processYorimitsuBattleTurn(turn) {
 		const { loop, battleWorld, characterList, jobIndex } = turn;
-		const abilityList = battleWorld.characterAbilityList;
-		const [firstSkill, ghostSkill, teamBurstSkill] = abilityList?.[jobIndex] || [];
-		const secondName = readYorimitsuSkillName(ghostSkill);
-		const thirdName = readYorimitsuSkillName(teamBurstSkill);
-		if (!["雷上動・破邪", "雷上动・破邪", "Thunder Bow Haja"].includes(secondName) ||
-			!["無我天翔", "无我天翔", "Selfless Soar"].includes(thirdName)) {
-			return processGeneralBattleTurn(turn);
-		}
+		const job = characterList[jobIndex];
+		const skillSet = getYorimitsuSkillSet(battleWorld, job, jobIndex);
+		if (!skillSet) return processGeneralBattleTurn(turn);
+		const { firstSkill, ghostSkill, teamBurstSkill } = skillSet;
 
 		const frontline = characterList.filter(/*取出仍存活的前排*/ character => character?.hp > 0);
 		if (frontline.length === 0) return;
-		const burstMembers = frontline.filter(/*依站位取出可發動 Burst 的前排*/ character => !character.isBurstBanned);
-		const gaugesKnown = burstMembers.length > 0 &&
-			burstMembers.every(/*確認參與連鎖角色的能量可讀*/ character => Number.isFinite(character.burst));
-		const missing = gaugesKnown ? burstMembers
-			.map(/*依每次前位 Burst 提供的 10 點能量計算各角色的缺口*/ (character, position) =>
-				({ character, gap: 100 - position * 10 - character.burst }))
-			.filter(/*保留仍缺能量才能接上連鎖的角色*/ member => member.gap > 0) : [];
-		const canPlanBurst = gaugesKnown && burstMembers.length === frontline.length;
-		if (gaugesKnown && missing.length === 0 && (canPlanBurst || burstMembers.length > 1)) {
-			return attackWithBurstState(loop, battleWorld, true);
-		}
-
+		const burstBanned = frontline.some(isYorimitsuBurstBanned);
+		const missing = getYorimitsuBurstGaps(frontline);
 		const turnNumber = battleWorld.turn?.turnNumber;
-		if (!loop.yorimitsuTurn || loop.yorimitsuTurn.number !== turnNumber) {
-			loop.yorimitsuTurn = { number: turnNumber, attemptedSkills: new Set() };
+		const stage = battleWorld.stage?._currentStage;
+		if (!loop.yorimitsuTurn || loop.yorimitsuTurn.number !== turnNumber || loop.yorimitsuTurn.stage !== stage) {
+			loop.yorimitsuTurn = { number: turnNumber, stage, attemptedSkills: new Set(), attemptedSummons: new Set() };
 		}
-		const attemptedSkills = loop.yorimitsuTurn.attemptedSkills;
-		const gaugeSkill = canPlanBurst ? findYorimitsuGaugeSkill(turn, frontline, missing, attemptedSkills) : null;
-		if (gaugeSkill && gaugeSkill.completed === missing.length) {
-			queueYorimitsuSkill(turn, gaugeSkill, attemptedSkills);
-			return;
+		const { attemptedSkills, attemptedSummons } = loop.yorimitsuTurn;
+		if (missing?.length === 0) {
+			return finishYorimitsuTurn(true);
 		}
 
-		const job = characterList[jobIndex];
-		if (job?.hp > 0) {
+		const gaugeSkill = missing ? findYorimitsuGaugeSkill(turn, frontline, missing, attemptedSkills) : null;
+		if (gaugeSkill?.finishesChain) return queueYorimitsuSkill(turn, gaugeSkill, attemptedSkills);
+
+		if (job?.hp > 0 && !burstBanned) {
 			const ghosts = readYorimitsuGhostCount(battleWorld, jobIndex);
-			if (canPlanBurst && (ghosts === null || ghosts >= 5) &&
+			const teamBurstConditions = teamBurstSkill.getAbilityData?.() ?? teamBurstSkill._abilityData;
+			const hasGhosts = ghosts === null ? teamBurstConditions?.is_condition_satisfy === true : ghosts >= 5;
+			if (missing && hasGhosts &&
 				canQueueYorimitsuSkill(job, teamBurstSkill, attemptedSkills)) {
-				queueYorimitsuSkill(turn, { character: job, skill: teamBurstSkill }, attemptedSkills);
-				//下一輪監控以原生狀態確認充能結果，再決定是否開 Burst。
+				return queueYorimitsuSkill(turn, { character: job, skill: teamBurstSkill }, attemptedSkills);
+			}
+			const summon = missing && findYorimitsuGaugeSummon(battleWorld, missing, attemptedSummons);
+			if (summon) {
+				assertBattleLoopActive(loop);
+				if (!isAttackButtonReady(battleWorld) || battleWorld.bufferedInputController.getLength() > 0) return;
+				attemptedSummons.add(summon.index);
+				await kh.createInstance("SummonBufferedInput", [summon.index]).execute();
+				_playerActionTime = Date.now();
 				return;
 			}
 			if (ghosts === null || ghosts < 5) {
 				const producer = [firstSkill, ghostSkill].find(/*找出可入列的亡靈生成技能*/ skill =>
 					canQueueYorimitsuSkill(job, skill, attemptedSkills));
 				if (producer) {
-					queueYorimitsuSkill(turn, { character: job, skill: producer }, attemptedSkills);
-					return;
+					return queueYorimitsuSkill(turn, { character: job, skill: producer }, attemptedSkills);
 				}
 			}
 		}
-		if (gaugeSkill) {
-			queueYorimitsuSkill(turn, gaugeSkill, attemptedSkills);
-			return;
+		if (gaugeSkill) return queueYorimitsuSkill(turn, gaugeSkill, attemptedSkills);
+		return finishYorimitsuTurn(false);
+
+		async function finishYorimitsuTurn(burstOnAttack) {
+			const attacked = await processGeneralBattleTurn(turn, {
+				burstOnAttack,
+				canSummon: summon => !isYorimitsuGaugeSummon(battleWorld, summon),
+				onSkillAttempt: (character, index) => attemptedSkills.add(yorimitsuSkillKey(character, index)),
+				prepareSkillPriority(needRecover) {
+					return (character, skill, priority) => {
+						if (attemptedSkills.has(yorimitsuSkillKey(character, skill._index))) return 99;
+						if (character === job && [firstSkill, ghostSkill, teamBurstSkill].includes(skill)) return 99;
+						const data = skill.getAbilityData?.() ?? skill._abilityData;
+						const description = String(data?.description ?? "").normalize("NFKC");
+						if (character === job && isYorimitsuBurstDamagePlus(skill, description)) {
+							return burstOnAttack ? 98 : 99;
+						}
+						const gaugeEffect = getHimeBurstGaugeEffect(character, skill);
+						const cleanse = gaugeEffect?.cleanse || /状態異常.{0,8}(回復|解除)|異常狀態.{0,8}(恢復|解除)|解除.{0,12}異常|(?:remove|cure|cleanse).{0,18}(?:ailment|debuff)/i.test(description);
+						const canLiftBurstBan = burstBanned && frontline.some(member =>
+							isYorimitsuBurstBanned(member) && isYorimitsuGaugeRecipient(member, gaugeEffect?.element));
+						if (cleanse && (canLiftBurstBan || needRecover())) return Math.min(priority, 20);
+						if (burstOnAttack) {
+							return gaugeEffect?.preBurst || isYorimitsuPreBurstBuff(description) ? priority : 99;
+						}
+						//未知或複合技能仍由一般流程判斷，僅保留專用流程已能估算的充能技能。
+						if (gaugeEffect?.amount != null) return 99;
+						return priority;
+					};
+				}
+			});
+			//無法讀取回合編號時，以本次 Attack 提交作為去重邊界。
+			if (attacked && turnNumber == null) loop.yorimitsuTurn = null;
 		}
-		return processGeneralBattleTurn(turn, {
-			prepareSkillPriority() {
-				//保留通用治療與攻擊技能，將亡靈與能量技能交給賴光戰法
-				return (character, skill, priority) => {
-					//保留 1 技、2C、3C 和能量相關技能給專屬決策
-					if (character === job && [firstSkill, ghostSkill, teamBurstSkill].includes(skill)) return 99;
-					const description = skill.getAbilityData?.()?.description ?? skill._abilityData?.description ?? "";
-					if (getHimeBurstGaugeEffect(character, skill) ||
-						/(?:バーストゲージ|burst\s*gauge|(?:爆裂|爆發)(?:攻擊)?(?:能量[槽量]?|量表))/i.test(description)) return 99;
-					return priority;
-				};
-			}
-		});
+	}
+	function isYorimitsuBurstBanned(character) {
+		return character.isBurstBanned === true || Boolean(character._avatarData?.is_burst_banned);
+	}
+	/** @description 計算站位接力後仍缺的槽。null 表示無法規劃全隊 Burst。 */
+	function getYorimitsuBurstGaps(frontline) {
+		const missing = [];
+		for (const [position, character] of frontline.entries()) {
+			const gauge = Number.isFinite(character.burst) ? character.burst : character._avatarData?.burst;
+			if (isYorimitsuBurstBanned(character) || !Number.isFinite(gauge)) return null;
+			const gap = 100 - position * 10 - gauge;
+			if (gap > 0) missing.push({ character, gap });
+		}
+		return missing;
+	}
+	function isYorimitsuBurstDamagePlus(skill, description) {
+		const name = readYorimitsuSkillName(skill);
+		return /^(?:破竹猛進|破竹猛进|Vigorous Rush)$/i.test(name) ||
+			/(?:バーストダメージプラス|Burst\s+(?:DMG|Damage)\s+Plus|爆裂(?:攻擊)?(?:傷害)?(?:固定加傷|追加固定傷害))/i.test(description) &&
+			/(?:1回のみ|每場.{0,8}(?:一次|1次)|once per battle)/i.test(description);
+	}
+	function isYorimitsuPreBurstBuff(description) {
+		const attackUp = /(?:攻撃|攻擊).{0,7}(?:UP|上升|提高|提升)|(?:ATK|Attack)\s*(?:↑|Up)/i;
+		const defenseDown = /(?:防御|防禦|耐性).{0,8}(?:DOWN|下降|降低)|降低.{0,15}(?:防禦|耐性)|(?:DEF|resistance)\s*(?:↓|Down)/i;
+		const damageUp = /(?:被ダメージ|被傷|受到傷害).{0,6}(?:UP|增加|提高)|恐傷|与ダメージUP|最終ダメージUP/i;
+		const burstUp = /(?:バースト|爆裂攻擊).{0,10}(?:性能|ダメージ(?:上限|UP)|傷害|加強版)|Burst\s+(?:Power|(?:DMG|Damage)(?:\s+(?:Cap|Up|Plus)|\s*↑))/i;
+		return attackUp.test(description) || defenseDown.test(description) || damageUp.test(description) || burstUp.test(description);
+	}
+	function isYorimitsuGaugeRecipient(character, element) {
+		if (element === undefined) return true;
+		const characterElement = character.elementType ?? character._avatarData?.element_type;
+		return characterElement != null && Number(characterElement) === element;
 	}
 	/**
 	 * @description 讀取目前裝備的技能名稱，統一全形字元與強化後綴。
@@ -10004,25 +10258,30 @@ function onGameApp() {
 	 * @description 檢查技能是否能入列且本回合尚未提交。
 	 */
 	function canQueueYorimitsuSkill(character, skill, attemptedSkills) {
-		return Boolean(skill?.isUsable?.() && skill.canInput?.() &&
-			!attemptedSkills.has(`${character.index}:${skill.getIndex()}`));
+		const data = skill?.getAbilityData?.() ?? skill?._abilityData;
+		return Boolean(skill?.isUsable?.() && skill.canInput?.() && data?.is_condition_satisfy !== false &&
+			!attemptedSkills.has(yorimitsuSkillKey(character, skill.getIndex())));
+	}
+	function yorimitsuSkillKey(character, index) {
+		return character.index + ":" + character.id + ":" + index;
 	}
 	/**
 	 * @description 從已確認的 SSR 充能技能挑選可補足最多前排缺口的一招。
 	 */
 	function findYorimitsuGaugeSkill(turn, frontline, missing, attemptedSkills) {
-		let best = null;
+		const candidates = [];
 		for (const character of frontline) {
 			if (character.isJob) continue;
 			for (const skill of turn.battleWorld.characterAbilityList?.[character.index] || []) {
 				if (!canQueueYorimitsuSkill(character, skill, attemptedSkills)) continue;
 				const effect = getHimeBurstGaugeEffect(character, skill);
-				if (!effect) continue;
+				if (!Number.isFinite(effect?.amount) || effect.amount <= 0) continue;
 				const selectable = skill.isPartyMemberSelectable?.() ??
 					skill.getAbilityData?.()?.party_member_selectable;
 				if (Boolean(selectable) !== (effect.scope === "ally")) continue;
 				let target;
-				let affected = missing;
+				let affected = missing.filter(({ character }) => isYorimitsuGaugeRecipient(character, effect.element));
+				if (affected.length === 0) continue;
 				if (effect.scope === "self") {
 					const recipient = missing.find(/*取得施技者還缺多少能量才能接上連鎖*/ member =>
 						member.character === character);
@@ -10043,7 +10302,7 @@ function onGameApp() {
 				}
 				let completed = 0;
 				let usefulGain = 0;
-				const amount = effect.amount ?? 0;
+				const amount = effect.amount;
 				for (const { gap } of affected) {
 					if (amount >= gap) completed++;
 					usefulGain += Math.min(gap, amount);
@@ -10051,22 +10310,52 @@ function onGameApp() {
 				//同樣能補齊時，優先保留全隊充能給多名隊友缺槽的回合。
 				const reservePartySkill = completed === missing.length && effect.scope === "party" && missing.length === 1;
 				const score = completed * 10000 + usefulGain * 10 + affected.length - Number(reservePartySkill);
-				if (!best || score > best.score) best = { character, skill, target, completed, score };
+				candidates.push({ character, skill, target, affected, amount, completed, score, oncePerBattle: effect.oncePerBattle });
 			}
 		}
-		return best;
+		candidates.sort((a, b) => b.score - a.score);
+		const best = candidates[0];
+		if (!best) return null;
+		if (best.completed === missing.length) return { ...best, finishesChain: true };
+		//只預估本輪可用的兩招，第一招後由原生槽量重新判斷。
+		const pair = candidates.find(first => candidates.some(second => second !== first &&
+			missing.every(member => member.gap <=
+				(first.affected.includes(member) ? first.amount : 0) +
+				(second.affected.includes(member) ? second.amount : 0))));
+		return pair ? { ...pair, finishesChain: true } : candidates.find(candidate => !candidate.oncePerBattle) ?? null;
+	}
+	/** @description 北斗星君由賴光流程依充能缺口決定是否召喚。 */
+	function isYorimitsuGaugeSummon(battleWorld, panel) {
+		const summon = battleWorld.summonList?.[panel.index];
+		return Number(summon?.summon_id ?? summon?.id) === 5027;
+	}
+	function findYorimitsuGaugeSummon(battleWorld, missing, attemptedSummons) {
+		const panels = battleWorld.battleUI?.SummonPanelGroup?.panelList || [];
+		const largestGap = Math.max(...missing.map(member => member.gap));
+		return panels.find(panel => {
+			if (!isYorimitsuGaugeSummon(battleWorld, panel) || attemptedSummons.has(panel.index) || !panel.isUsable()) return false;
+			const summon = battleWorld.summonList[panel.index];
+			const description = String(summon.attack?.description ?? summon.attack_description ?? "").normalize("NFKC");
+			const amount = description.match(/(?:バーストゲージ|burst\s+gauge|爆裂(?:攻擊)?能量槽)[^0-9]{0,18}(30|45|60|75|100)(?![0-9])/i)?.[1];
+			const byBreakCount = [30, 45, 60, 75, 100, 100][summon.limitBreakCount ?? summon.limit_break_count];
+			const byAttackTurn = { 10: 30, 9: 45, 8: 60, 7: 75, 5: 100, 0: 100 }[summon.attack?.turn];
+			//只有幻獸 ID 時，以未突破的 +30 當作可保證的充能量。
+			return (amount ? Number(amount) : byBreakCount ?? byAttackTurn ?? 30) >= largestGap;
+		});
 	}
 	/**
 	 * @description 提交一個原生技能動作，同回合避免重送尚未反映結果的技能。
 	 */
-	function queueYorimitsuSkill(turn, { character, skill, target }, attemptedSkills) {
+	async function queueYorimitsuSkill(turn, { character, skill, target }, attemptedSkills) {
 		const { loop, battleWorld } = turn;
+		const attackTargetPos = await battleWorld.getTarget();
 		assertBattleLoopActive(loop);
 		if (!isAttackButtonReady(battleWorld) || battleWorld.bufferedInputController.getLength() > 0 ||
 			!canQueueYorimitsuSkill(character, skill, attemptedSkills)) return;
 		const index = skill.getIndex();
-		attemptedSkills.add(`${character.index}:${index}`);
-		battleWorld.useAbility(character, index, target);
+		attemptedSkills.add(yorimitsuSkillKey(character, index));
+		await kh.createInstance("AbilityBufferedInput", [character, index, attackTargetPos, target ?? null]).execute();
+		_playerActionTime = Date.now();
 	}
 	/**
 	 * @description 設定 Burst 開關，確認原生狀態已更新且 Attack 可用後出手。
@@ -10079,6 +10368,7 @@ function onGameApp() {
 		if (battleWorld.battleUI.isFlgUseSpecialAttack() === enabled &&
 			battleWorld.bufferedInputController.getLength() === 0 && isAttackButtonReady(battleWorld)) {
 			await battleWorld.battleUI.AttackButton.simulateAttack();
+			return true;
 		}
 	}
 	/**
@@ -10147,9 +10437,7 @@ function onGameApp() {
 				sendSceneText(sceneName);
 			}
 			if (sceneName === "q_002" || sceneName === "q_009") {
-				if (await waitForWidget(scene, "label_to_quest") && cc.director.getRunningScene() === scene) {
-					await onQuestSummonSelection(scene);
-				}
+				await onQuestSummonSelection(scene);
 			} else if (sceneName === "q_001") {
 				await onQuestResultMainStory(scene);
 			}
@@ -10269,55 +10557,66 @@ function onGameApp() {
 			debugLog("onQuestResultMainStory: " + error);
 		}	
 	}
-	/**
-	 * @description 檢查選擇幻獸畫面是否還在
-	 */
-	async function isBattlingQ29() {
-		try {
-			if (_currentSceneName === "battle") return true;
-			_battleWorld = kh.createInstance("battleWorld");
-			const battleUI = _battleWorld?.battleUI;
-			if(battleUI) return true;
-			const currentSceneName = cc.director.getRunningScene()?.sceneName;
-			if (!currentSceneName) return true;
-			if (currentSceneName === "q_002" || currentSceneName === "q_009") {
-				return false;
-			} else {
-				return true;
-			}
-		} catch(error) {
-			debugLog("isBattlingQ29: " + error);
-		}	
+	/** @description 取消自動部署尚未執行的元件檢查。 */
+	function cancelQuestSummonSelectionCheck() {
+		if (_questSummonSelection?.timerId == null) return;
+		clearTimeout(_questSummonSelection.timerId);
+		_questSummonSelection.timerId = null;
 	}
-	/**
-	 * @description 在同一個選幻獸場景內定期選擇支援幻獸並加入戰鬥。
-	 */
+	/** @description 確認按鈕及其父元件已顯示，且原生觸控回呼已綁定。 */
+	function isQuestSummonButtonReady(button) {
+		if (!button?.isEnabled?.() || !button.isTouchEnabled?.()) return false;
+		if (typeof button._touchEventCallback !== "function" &&
+			typeof button._touchEventSelector !== "function") return false;
+		for (let node = button; node; node = node.getParent?.()) {
+			if (node.isVisible?.() === false) return false;
+		}
+		return true;
+	}
+	/** @description 在當次選幻獸場景各點一次支援幻獸與隊伍確認。 */
 	async function onQuestSummonSelection(scene) {
+		if (!_isAutoDeployEnabled || !scene || cc.director.getRunningScene() !== scene ||
+			(scene.sceneName !== "q_002" && scene.sceneName !== "q_009")) return;
+		if (_questSummonSelection?.scene !== scene || _questSummonSelection.sceneInstanceId !== scene.__instanceId) {
+			cancelQuestSummonSelectionCheck();
+			_questSummonSelection = {
+				scene, sceneInstanceId: scene.__instanceId, timerId: null,
+				running: false, supportClicked: false, confirmClicked: false
+			};
+		}
+		const selection = _questSummonSelection;
+		if (selection.running || selection.confirmClicked) return;
+		cancelQuestSummonSelectionCheck();
+		selection.running = true;
+
 		try {
-			if (cc.director.getRunningScene() !== scene) return;
-			if (_isAutoDeployEnabled) {
-				if (await isBattlingQ29() || cc.director.getRunningScene() !== scene) return;
-				if ((Date.now() - _battleStartTime) < 20000) return;
-				//自動選擇幻獸與隊伍進場
-				const labelToQuest = scene.seekWidgetByName("label_to_quest");
-				if (labelToQuest?.isVisible()) {
-					if (await simulateTouch(scene.seekWidgetByName("btn_blue"))) {
-						await sleep(2000);
-					}
-				} else if (labelToQuest && await simulateTouch(scene.seekWidgetByName("supportlist_base"))) {
-					await sleep(50);
-					if (cc.director.getRunningScene() !== scene) return;
-					if (await simulateTouch(scene.seekWidgetByName("btn_blue"))) {
-						await sleep(2000);
-					}
-				}
+			const partyPopup = scene.seekWidgetByName("party_change");
+			if (partyPopup?.getUserData?.()) {
+				//原生流程載入隊伍後才會把觸控回呼綁到確認按鈕。
+				const confirmButton = partyPopup.seekWidgetByName("btn_blue");
+				if (!isQuestSummonButtonReady(confirmButton)) return;
+				//觸控回呼可能立即進入非同步出擊流程，先鎖住本場的確認步驟。
+				selection.confirmClicked = true;
+				await simulateTouch(confirmButton);
+			} else if (!selection.supportClicked) {
+				const supportButton = scene.seekWidgetByName("supportlist_base");
+				if (!isQuestSummonButtonReady(supportButton)) return;
+				selection.supportClicked = true;
+				await simulateTouch(supportButton);
 			}
-			if (cc.director.getRunningScene() !== scene || (Date.now() - _battleStartTime) < 20000) return;
-			if (await isBattlingQ29() || cc.director.getRunningScene() !== scene) return;
-			setTimeout(onQuestSummonSelection, 1000, scene);
 		} catch(error) {
 			debugLog("onQuestSummonSelection: " + error);
-		}			
+		} finally {
+			selection.running = false;
+			if (_questSummonSelection === selection && !selection.confirmClicked && _isAutoDeployEnabled &&
+				cc.director.getRunningScene() === scene && scene.__instanceId === selection.sceneInstanceId) {
+				//只在等待元件就緒時安排下一次檢查，點過的步驟不會重送。
+				selection.timerId = setTimeout(() => {
+					selection.timerId = null;
+					if (_questSummonSelection === selection) void onQuestSummonSelection(scene);
+				}, 100);
+			}
+		}
 	}
 	/**
 	 * @description 過場劇情開始的事件
