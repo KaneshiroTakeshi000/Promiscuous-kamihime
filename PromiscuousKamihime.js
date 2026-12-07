@@ -11,7 +11,6 @@
 // @match        https://www.johren.games/games/kamihime-zh-g/play/*
 // @match        https://www.ero-labs.com/zh/cloud_game.html?id=53&connect_type=1&connection_id=36
 // @match        https://www.ero-labs.com/en/cloud_game.html?id=53&connect_type=1&connection_id=35
-// @match        https://www.bana-bana.com/game/kamihime
 // @match        https://www.nutaku.net/games/kamihime-r/play/*
 // @match        https://www.nutaku.net/es/games/kamihime-r/play/*
 // @match        https://www.nutaku.net/fr/games/kamihime-r/play/*
@@ -27,7 +26,6 @@
 // @match        https://gskh-api-g-zh.prod.skh.johren.games/front/cocos2d-proj/components-pc/top/app.html
 // @match        https://d2bqgmeis0s2xb.cloudfront.net/front/cocos2d-proj/components-pc/top/app.html
 // @match        https://du5e2cube3h3c.cloudfront.net/front/cocos2d-proj/components-pc/top/app.html
-// @match        https://d39cq07z7xwhr4.cloudfront.net/front/cocos2d-proj/components-pc/top/app.html
 
 // @match        https://r.kamihimeproject.net/front/cocos2d-proj/components-pc/game/app.html
 // @match        https://g.kamihimeproject.net/front/cocos2d-proj/components-pc/game/app.html
@@ -35,7 +33,6 @@
 // @match        https://gskh-api-g-zh.prod.skh.johren.games/front/cocos2d-proj/components-pc/game/app.html
 // @match        https://d2bqgmeis0s2xb.cloudfront.net/front/cocos2d-proj/components-pc/game/app.html
 // @match        https://du5e2cube3h3c.cloudfront.net/front/cocos2d-proj/components-pc/game/app.html
-// @match        https://d39cq07z7xwhr4.cloudfront.net/front/cocos2d-proj/components-pc/game/app.html
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/cocos2d-proj/components-pc/game/app.html
 
 // @match        https://r.kamihimeproject.net/front/cocos2d-proj/components-pc/scenario/tyrano.html
@@ -44,7 +41,6 @@
 // @match        https://gskh-api-g-zh.prod.skh.johren.games/front/cocos2d-proj/components-pc/scenario/tyrano.html
 // @match        https://d2bqgmeis0s2xb.cloudfront.net/front/cocos2d-proj/components-pc/scenario/tyrano.html
 // @match        https://du5e2cube3h3c.cloudfront.net/front/cocos2d-proj/components-pc/scenario/tyrano.html
-// @match        https://d39cq07z7xwhr4.cloudfront.net/front/cocos2d-proj/components-pc/scenario/tyrano.html
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/cocos2d-proj/components-pc/scenario/tyrano.html
 
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/cocos2d-proj/components-pc/scenario/anim-player.html
@@ -54,14 +50,12 @@
 // @match        https://gskh-api-g-zh.prod.skh.johren.games/front/cocos2d-proj/components-pc/scenario/anim-player.html
 // @match        https://d2bqgmeis0s2xb.cloudfront.net/front/cocos2d-proj/components-pc/scenario/anim-player.html
 // @match        https://du5e2cube3h3c.cloudfront.net/front/cocos2d-proj/components-pc/scenario/anim-player.html
-// @match        https://d39cq07z7xwhr4.cloudfront.net/front/cocos2d-proj/components-pc/scenario/anim-player.html
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/cocos2d-proj/components-pc/scenario/anim-player.html
 
 // @match        https://osapi.dmm.com/gadgets/ifr*
 // @match        https://osapi.johren.net/gadgets/ifr*
 // @match        https://d2bqgmeis0s2xb.cloudfront.net/*
 // @match        https://du5e2cube3h3c.cloudfront.net/*
-// @match        https://d39cq07z7xwhr4.cloudfront.net/*
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html*
 
 // @require      https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js
@@ -91,7 +85,6 @@ const GAME_APP_PATH = "/front/cocos2d-proj/components-pc/game/app.html";
 const GAME_FRAME_URLS = new Set([
 	"https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html",
 	"https://d2bqgmeis0s2xb.cloudfront.net/",
-	"https://d39cq07z7xwhr4.cloudfront.net/",
 	"https://du5e2cube3h3c.cloudfront.net/",
 	"https://osapi.dmm.com/gadgets/ifr",
 	"https://osapi.johren.net/gadgets/ifr"
@@ -104,7 +97,6 @@ const GAME_CONTENT_ORIGINS = new Set([
 	"https://gskh-api-g-zh.prod.skh.johren.games",
 	"https://d2bqgmeis0s2xb.cloudfront.net",
 	"https://du5e2cube3h3c.cloudfront.net",
-	"https://d39cq07z7xwhr4.cloudfront.net",
 	"https://gnkh-api-r.prod.nkh.dmmgames.com"
 ]);
 const GAME_FRAME_MESSAGE_CHANNEL = "promiscuous-kamihime";
@@ -122,7 +114,6 @@ function onDocumentEnd() {
 		// 網站入口
 		const PORTAL_DOMAINS = [
 			"www.johren.games", 
-			"www.bana-bana.com", 
 			"www.ero-labs.com", 
 			"www.nutaku.net", 
 			"play.games.dmm.co.jp",
@@ -1816,7 +1807,6 @@ function onGameApp() {
 	let _raidPointsDelayOk = false;//是否已關閉功績顯示
 	let _attackButtonHookOk = false;//是否已加入點擊攻擊更新時間戳記
 	let _lastBattleTimestamp = 0;//記錄上次戰鬥時更新的時間戳記
-	//let _lastLoggedDamage = "";//記錄上次印出的傷害訊息,防重覆訊息
 	let _battleLoop = null;//由目前的戰鬥場景持有監控迴圈
 	let _pendingBattleStart = null;
 	const _battleNavigationWaiters = new Set();//等候指定戰鬥進場的導航
@@ -1876,7 +1866,8 @@ function onGameApp() {
 	let _currentEpicIndex = -1;//正在累積貨幣的史詩關卡
 
 	//檢視傳輸資訊
-	const _httpQueue = [];//建立一個存放送出的Http字串的佇列
+	const _httpQueue = [];//待處理的請求及回應
+	let _httpRequestId = 0;//讓請求和回應使用相同編號
 	let _isProcessingHttpQueue = false;//標記目前是否正在處理佇列中，避免重複觸發
 	let _battleStartInfo = null;//前一場戰鬥的啟動資訊,{url:?,Json:?}
 	const _imageCollector = false;//要抓遊戲裡的圖才打開,避免拖累遊戲
@@ -2169,60 +2160,13 @@ function onGameApp() {
 				if (e === "deployLoading") return;
 				return originalPostMessage.apply(this, arguments);
 			}
-			//攔截所有發往遊戲伺服器的 GET 請求
-			kh.HttpConnection.prototype.getRaw = kh.HttpConnection.prototype.get;
-			//記錄 GET 請求並沿用連線事件流程
-			kh.HttpConnection.prototype.get = function (requestData, reqType = "normal") {
-				_httpQueue.push(JSON.stringify( {...requestData, method: 'get'}));flushRequestQueue();
-				this.errorIfNotSetSessionId();
-				return this._wrapFireEvent(async (req) => {
-					req = this._normalizeId(req);
-					const actualUrl = this._URLDelegate.process(req);
-					try {
-						return await this._connect.get(actualUrl);
-					} catch (error) {
-						return this.checkFailedReason(error);
-					}
-				}, requestData, reqType);
-			};
-			//攔截所有發往遊戲伺服器的 POST 請求
-			kh.HttpConnection.prototype.postRaw = kh.HttpConnection.prototype.post;
-			//記錄 POST 請求並沿用連線事件流程
-			kh.HttpConnection.prototype.post = function (requestData, reqType = "normal") {
-				_httpQueue.push(JSON.stringify({ ...requestData, method: 'post' }));flushRequestQueue();
-				this.errorIfNotSetSessionId();
-				return this._wrapFireEvent(async (req) => {
-					req = this._normalizeId(req);
-					const actualUrl = this._URLDelegate.process(req);
-					try {
-						const response = await this._connect.post(actualUrl);
-						PurgeRule.setChangeConnectionFlag();
-						if (_httpDelay > 0) {await new Promise(resolve => setTimeout(resolve, _httpDelay));}
-						return response;
-					} catch (error) {
-						return this.checkFailedReason(error);
-					}
-				}, requestData, reqType);
-			};
-			//攔截所有發往遊戲伺服器的 PUT 請求
-			kh.HttpConnection.prototype.putRaw = kh.HttpConnection.prototype.put;
-			//記錄 PUT 請求並沿用連線事件流程
-			kh.HttpConnection.prototype.put = function (requestData, reqType = "normal") {
-				_httpQueue.push(JSON.stringify({ ...requestData, method: 'put' }));flushRequestQueue();
-				this.errorIfNotSetSessionId();
-				return this._wrapFireEvent(async (req) => {
-					req = this._normalizeId(req);
-					const actualUrl = this._URLDelegate.process(req);
-					try {
-						const response = await this._connect.put(actualUrl);
-						PurgeRule.setChangeConnectionFlag();
-						if (_httpDelay > 0) {await new Promise(resolve => setTimeout(resolve, _httpDelay));}
-						return response;
-					} catch (error) {
-						return this.checkFailedReason(error);
-					}
-				}, requestData, reqType);
-			};
+			//取得 GET、POST、PUT 的請求與最終回應記錄，保留原本的連線與重試流程
+			const http = kh.HttpConnection.prototype;
+			for (const method of ["get", "post", "put"]) {
+				//保存原生方法的引用，方便直接呼叫原本的實作。
+				http[method + "Raw"] = http[method];
+				http[method] = createHttpMethodHook(method);
+			}
 			//修改預設的重試設定參數
 			kh.HttpConnection.prototype.DEFAULT_RETRY_SETTINGS.minWait = 500;
 			kh.HttpConnection.prototype.DEFAULT_RETRY_SETTINGS.maxCount = 10;
@@ -2261,6 +2205,50 @@ function onGameApp() {
 		} catch(error) {
 			debugLog("initNetworkHooks: " + error);
 		}
+	}
+	/** @description 依 HTTP 方法建立請求與最終回應的掛鉤。 */
+	function createHttpMethodHook(method) {
+		return function (requestData, reqType = "normal") {
+			//在遊戲正規化 ID 與網址前保存請求，回應會沿用同一個 requestId。
+			const request = { requestId: ++_httpRequestId, method, url: requestData?.url };
+			//關閉傳輸日誌時，只保留用來更新「再次挑戰」紀錄的請求。
+			if (_logPacketsEnabled || getBattleRequestKind(method, request.url, requestData?.json)) {
+				enqueueHttpPacket({ ...requestData, ...request, phase: "request" });
+			}
+
+			let pending;
+			try {
+				this.errorIfNotSetSessionId();
+				//由遊戲發出連線事件並管理重試。每次實際送出時都會套用 URL 委派。
+				pending = this._wrapFireEvent(async req => {
+					req = this._normalizeId(req);
+					const actualUrl = this._URLDelegate.process(req);
+					try {
+						const response = await this._connect[method](actualUrl);
+						//POST、PUT 成功後更新連線旗標，再套用設定的回應延遲。
+						if (method !== "get") {
+							PurgeRule.setChangeConnectionFlag();
+							if (_httpDelay > 0) await sleep(_httpDelay);
+						}
+						return response;
+					} catch (error) {
+						//交回遊戲判斷傳輸錯誤，讓原生錯誤與重試流程接手。
+						return this.checkFailedReason(error);
+					}
+				}, requestData, reqType);
+			} catch (error) {
+				//Session 檢查等同步失敗也會記錄，並將原始例外交回呼叫端。
+				enqueueHttpResponse(request, "error", error);
+				throw error;
+			}
+			//觀察整次請求的最終結果。原生重試沿用同一個 Promise。
+			pending.then(
+				response => enqueueHttpResponse(request, "response", response),
+				error => enqueueHttpResponse(request, "error", error)
+			);
+			//回傳同一個 Q Promise，供遊戲端使用 .fail()、.spread() 等方法。
+			return pending;
+		};
 	}
 	/**
 	 * @description 批量攔截遊戲彈窗事件，並印出對應的說明
@@ -2669,7 +2657,6 @@ function onGameApp() {
 			//沿用原生的 Raid 批次訊息處理
 			kh.RaidMessageHandler.prototype.postMessages = function(e) {
 				const result = originalPostMessages.call(this, e);
-				//debugLog("postMessage: " + JSON.stringify(e));
 				return result;
 			};
 			kh.RaidMessageHandler.prototype._postStampRaw = kh.RaidMessageHandler.prototype._postStamp;
@@ -2677,44 +2664,29 @@ function onGameApp() {
 			//沿用原生的 Raid 表情貼圖處理
 			kh.RaidMessageHandler.prototype._postStamp = function(e) {
 				const result = originalPostStamp.call(this, e);
-				//debugLog("postStamp: " + JSON.stringify(e));
 				return result;
 			};
 			//敵方血量顯示
 			const enemyStatusBarProto = kh.EnemyStatusBar.prototype;
-			//初始化紀錄
 			const originalMethodInitBase = enemyStatusBarProto._initBase;
-			enemyStatusBarProto._initBaseRaw = enemyStatusBarProto._initBase;
-			//初始化敵方血條時快取血量上限並顯示數字
-			enemyStatusBarProto._initBase = function(statusData, param2, param3) {
-				originalMethodInitBase.call(this, statusData, param2, param3);//先讓跑完預設邏輯
-				this._cachedMaxHp = statusData.hpmax;//備份最大血量，供後續使用
-				if (this._hpGauge && this._hpGauge.parent) {
-					const parentNode = this._hpGauge.parent;
-					const hpNumTxt = getEnemyHpNode(parentNode);
-					//偵測顯示狀態
-					const displayStr = getEnemyHpString(statusData.hp, this._cachedMaxHp);
-					hpNumTxt.setString(displayStr);
-				}
+			enemyStatusBarProto._initBaseRaw = originalMethodInitBase;
+			//初始化敵方血條時保存最大血量，並同步顯示文字。
+			enemyStatusBarProto._initBase = function(statusData) {
+				const result = originalMethodInitBase.apply(this, arguments);
+				this._cachedMaxHp = statusData.hpmax;
+				updateEnemyHpLabel(this, statusData.hp, this._cachedMaxHp);
+				return result;
 			};
-			//戰鬥中血量變動
 			const originalMethodAdjustHp = enemyStatusBarProto.adjustHP;
-			enemyStatusBarProto.adjustHPRaw = enemyStatusBarProto.adjustHP;
-			//依目前血量與顯示設定更新敵方血量文字
-			enemyStatusBarProto.adjustHP = function(currentHp, isDamage) {
-				originalMethodAdjustHp.call(this, currentHp, isDamage);
-				const maxHp = this._cachedMaxHp || this.hpmax;//如果沒有快取最大血量，嘗試從屬性中尋找備用值
-				if (this._hpGauge && this._hpGauge.parent && maxHp) {
-					const parentNode = this._hpGauge.parent;
-					const hpNumTxt = getEnemyHpNode(parentNode);
-					if (hpNumTxt.isVisible() !== _enemyNumEnabled) {
-						hpNumTxt.setVisible(_enemyNumEnabled);
-					}
-					if (_enemyNumEnabled) {
-						const displayStr = getEnemyHpString(currentHp, maxHp);
-						hpNumTxt.setString(displayStr);
-					}
-				}
+			enemyStatusBarProto.adjustHPRaw = originalMethodAdjustHp;
+			//沿用原生血條動畫，並在最大血量變動時使用當前敵方資料。
+			enemyStatusBarProto.adjustHP = function(currentHp) {
+				const result = originalMethodAdjustHp.apply(this, arguments);
+				const enemy = _battleWorld?.enemyList?.[this.index];
+				const maxHp = (enemy?.statusPanel === this ? enemy.maxHp : undefined) ??
+					this.enemyData?.hpmax ?? this._cachedMaxHp ?? this.hpmax;
+				updateEnemyHpLabel(this, currentHp, maxHp);
+				return result;
 			};
 			//初始化怒氣條
 			const originalMethodInitModeGauge = enemyStatusBarProto._initModeGauge;
@@ -2799,24 +2771,9 @@ function onGameApp() {
 				loggerPrototype.reportWidgetUserOperationRaw = loggerPrototype.reportWidgetUserOperation;
 				loggerPrototype.reportWidgetUserOperation = function(actionType, widgetNode) {};
 			}
-			// //飾品效果使用文字顯示
-			// const origAccessoryCardSetData = kh.CoreCardAccessoryUI.prototype.setData;
-			// kh.CoreCardAccessoryUI.prototype.setDataRaw = kh.CoreCardAccessoryUI.prototype.setData;
-			// //設定飾品卡資料並清除完整顯示模式中的附加文字標籤
-			// kh.CoreCardAccessoryUI.prototype.setData = function (record, sortCondition, componentName) {
-			// 	origAccessoryCardSetData.apply(this, arguments);
-			// 	if (this._currentActionName !== this.ACTION_NAME_FULL) return;
-			// 	//清空新增的文字標籤
-			// 	const nodeNameExp = /^status_label_/;
-			// 	this.uiNode.seekWidgets((node) => {
-			// 		if (nodeNameExp.test(node.getName())) {
-			// 			node.setText("");
-			// 			node.setVisible(false);
-			// 		}
-			// 	});
-			// }
-			//武器效果使用文字顯示
-			initWeaponEffectHover();
+			//飾品效果使用文字顯示(移除,公式已實作)
+			//武器與幻獸效果使用文字顯示
+			initEquipmentEffectHover();
 			setTimeout(initCacheAndDelay, 1200);
 			debugLog('initialization part4 starting...');
 		} catch(error) {
@@ -2824,11 +2781,10 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 在武器卡與編成武器上顯示滑鼠提示，沿用遊戲的武器技能資料。
+	 * @description 初始化武器與幻獸的滑鼠效果提示
 	 */
-	function initWeaponEffectHover() {
-		const weaponCard = kh.CoreCardWeaponUI?.prototype;
-		if (typeof weaponCard?.setData !== "function" || !cc.eventManager || !document.body) return;
+	function initEquipmentEffectHover() {
+		if (!cc.eventManager || !document.body) return;
 
 		const bindings = new WeakMap();
 		const detailsCache = new WeakMap();
@@ -2837,8 +2793,8 @@ function onGameApp() {
 		tooltip.setAttribute("role", "tooltip");
 		Object.assign(tooltip.style, {
 			position: "fixed", zIndex: "10000", pointerEvents: "none", boxSizing: "border-box",
-			maxWidth: "min(360px, calc(100vw - 16px))", maxHeight: "calc(100vh - 16px)", overflow: "hidden",
-			padding: "8px 10px", background: "#201b16", color: "#fff4dd", border: "1px solid #bca171",
+			maxWidth: "min(600px, calc(100vw - 8px))", maxHeight: "calc(100vh - 8px)", overflow: "hidden",
+			padding: "6px 8px", background: "#201b16", color: "#fff4dd", border: "1px solid #bca171",
 			borderRadius: "4px", boxShadow: "0 3px 10px #0009", font: "13px/1.45 sans-serif",
 			whiteSpace: "pre-line", overflowWrap: "anywhere"
 		});
@@ -2846,11 +2802,11 @@ function onGameApp() {
 
 		let hovering = null;
 		const handledMoves = new WeakSet();
-		let pointerX = 0;
+		//改固定位置顯示
+		let pointerX = 360;
 		let pointerY = 0;
+		//滑鼠離開遊戲畫布時收起提示，並將已顯示的提示放在固定位置。
 		window.addEventListener("mousemove", event => {
-			pointerX = event.clientX;
-			pointerY = event.clientY;
 			if (cc._canvas && event.target !== cc._canvas) hideTooltip();
 			if (!tooltip.hidden) positionTooltip();
 		}, true);
@@ -2859,54 +2815,152 @@ function onGameApp() {
 		window.addEventListener("blur", hideTooltip);
 		cc._canvas?.addEventListener("mouseleave", hideTooltip);
 		kh.createInstance("notificationCenter").addEventListener("popupOpen", hideTooltip);
-
-		const originalSetData = weaponCard.setData;
-		weaponCard.setData = function (record) {
-			const result = originalSetData.apply(this, arguments);
-			bindWeapon(this.getResult()?.seekWidgetByName(this.IMG_NODE_NAME), record);
-			return result;
-		};
-		// 一部分編成卡片直接設定圖片，從原生編成繪製器取得該格的武器資料。
-		const weaponParty = window.PartySelection?.WeaponParty;
-		if (typeof weaponParty?.render === "function") {
+		initWeaponEffectHover();
+		initSummonEffectHover();
+		/** 
+		 * @description 將武器卡與直接繪製圖片的主副武器格接到效果提示
+		*/
+		function initWeaponEffectHover() {
+			bindCardPrototype(kh.CoreCardWeaponUI?.prototype, "weapon");
+			const weaponParty = window.PartySelection?.WeaponParty;
+			if (typeof weaponParty?.render !== "function") return;
 			const originalRender = weaponParty.render;
+			//編成畫面繪製完成後，將主武器及各副武器格與對應資料綁定
 			weaponParty.render = function (root, party) {
 				const result = originalRender.apply(this, arguments);
-				bindWeapon(root.seekWidgetByName("partymain_weapon")?.seekWidgetByName("illustzoom_weapon"), party?.main_weapon);
+				bindCard("weapon", root.seekWidgetByName("partymain_weapon")?.seekWidgetByName("illustzoom_weapon"), party?.main_weapon);
 				for (let index = 0; index < 9; index++) {
 					const slot = root.seekWidgetByName(`corecard_weapon_ui_sub_${index}`);
 					const record = party?.weapons?.find(weapon => weapon?.order_number === index + 1);
-					bindWeapon(slot?.seekWidgetByName("weapon_img"), record);
+					bindCard("weapon", slot?.seekWidgetByName("weapon_img"), record);
 				}
 				return result;
 			};
 		}
-		function bindWeapon(image, record) {
+		/** 
+		 * @description 將幻獸卡、編成圖片與詳情預覽接到武器共用的效果提示
+		 */
+		function initSummonEffectHover() {
+			bindCardPrototype(kh.CoreCardSummonUI?.prototype, "summon");
+			//編成的主副幻獸格由遊戲直接設定圖片，不會呼叫卡片的 setData。
+			const partyScene = kh.pc?.party?.par_001_002_003?.SceneDelegate?.prototype;
+			afterRender(partyScene, "_setupMainSummonPanel", (panel, record) => {
+				const image = panel.seekWidgetByName("clipping_panel")?.seekWidgetByName("partymain_summon");
+				bindCard("summon", image, record);
+			});
+			afterRender(partyScene, "_setupSubSummonPanel", (panel, record) => {
+				const image = panel.seekWidgetByName("partysub_summon")?.getChildByName("partysub_summon");
+				bindCard("summon", image, record);
+			});
+			//切換隊伍的彈窗會預先保留原生繪圖函式，從頁面繪製完成後取得實際卡片。
+			afterRender(window.PartySelection?.PartyPageView, "render", (_root, collection, view) => {
+				if (collection.getVisibleEquipmentType() !== "summon") return;
+				const parties = [collection.getVisibleParty(), collection.getNextParty(), collection.getPreviousParty()];
+				view.partyPages?.summon?.forEach((page, index) => bindPartyPage(page, parties[index]));
+			});
+			const statusWindows = [kh.party?.view?.StatusWindowInPartyList, kh.profile?.view?.StatusWindowInSummonList];
+			for (const statusWindow of statusWindows) {
+				const prototype = statusWindow?.prototype;
+				afterRender(prototype, "_setCoreCard", bindStatusCard);
+				afterRender(prototype, "clear", function () { bindStatusCard.call(this, null); });
+			}
+			const detailScenes = [kh.pc?.detail?.de_004?.SceneDelegate, kh.pc?.status?.status_003?.SceneDelegate];
+			for (const detailScene of detailScenes) {
+				afterRender(detailScene?.prototype, "_setStatusRecordCore", (_panel, record) => {
+					const image = cc.director.getRunningScene()?.seekWidgetByName("illust-com-kneeshot_summon");
+					bindCard("summon", image, record);
+				});
+			}
+			//使用目前預覽階段的效果資料，切換突破階段時同步更新提示。
+			afterRender(kh.InfoPopup?.SummonInfoPopup?.prototype, "showStatus", function (stage) {
+				const effects = this.summon?.status?.[stage];
+				const record = effects && { name: this.summon.name, ...effects };
+				bindCard("summon", getSummonImage(this.coreCard), record);
+			});
+			/** 
+			 * @description 讓原生繪製與回傳值照常運作，之後把最新資料綁到圖片
+			 */
+			function afterRender(owner, method, bind) {
+				const render = owner?.[method];
+				if (typeof render !== "function") return;
+				owner[method] = function () {
+					const result = render.apply(this, arguments);
+					bind.apply(this, arguments);
+					return result;
+				};
+			}
+			/** 
+			 * @description 同步清單的幻獸大圖，清空選取時也清除提示
+			 */
+			function bindStatusCard(record) {
+				const card = this._coreCardUI;
+				if (card?.IMG_ID_TYPE === "summon") bindCard("summon", getSummonImage(card), record);
+			}
+			/** 
+			 * @description 找到原生幻獸卡的可懸停圖片
+			*/
+			function getSummonImage(card) {
+				return card?.getResult()?.seekWidgetByName(card.IMG_NODE_NAME);
+			}
+			/**
+			 * @description 同步隊伍切換頁的主幻獸與五格副幻獸，空格也會清除舊的提示
+			 */
+			function bindPartyPage(page, party) {
+				const mainSlot = page.seekWidgetByName("corecard_summon_ui_main");
+				bindCard("summon", mainSlot?.seekWidgetByName("summon_img"), party?.main_summon);
+				for (let index = 0; index < 5; index++) {
+					const slot = page.seekWidgetByName("corecard_summon_ui_sub_" + index);
+					const record = party?.main_summon?.summon_id > 0 ?
+						party.summons?.find(summon => summon?.order_number === index + 1) : null;
+					bindCard("summon", slot?.seekWidgetByName("summon_img"), record);
+				}
+			}
+		}
+		/** 
+		 * @description 原生卡片載入或更新後，將目前的裝備資料綁到圖片節點
+		 */
+		function bindCardPrototype(card, kind) {
+			if (typeof card?.setData !== "function") return;
+			const originalSetData = card.setData;
+			card.setData = function (record) {
+				const result = originalSetData.apply(this, arguments);
+				bindCard(kind, this.getResult()?.seekWidgetByName(this.IMG_NODE_NAME), record);
+				return result;
+			};
+		}
+		/** 
+		 * @description 更新圖片節點對應的資料，並避免卡片重用時重複註冊滑鼠監聽
+		 */
+		function bindCard(kind, image, record) {
 			if (!image) return;
-			const hasWeapon = record && (record.a_weapon_id > 0 || record.weapon_id > 0 || Array.isArray(record.skills));
+			const hasRecord = record && (record[`a_${kind}_id`] > 0 || record[`${kind}_id`] > 0 ||
+				(kind === "weapon" ? Array.isArray(record.skills) : getSummonEffects(record).rows.length > 0));
 			let binding = bindings.get(image);
 			if (!binding) {
-				if (!hasWeapon) return;
+				if (!hasRecord) return;
 				binding = { record: null, listener: null };
 				bindings.set(image, binding);
 				const originalExit = image.onExit;
+				/** @description 圖片節點離開場景時收起該卡片的提示，再執行原生清理。 */
 				image.onExit = function () {
 					if (hovering?.image === image) hideTooltip();
 					return originalExit?.apply(this, arguments);
 				};
 			}
 			if (hovering?.image === image) hideTooltip();
-			binding.record = hasWeapon ? record : null;
+			binding.kind = kind;
+			binding.record = hasRecord ? record : null;
 			if (!binding.record || binding.listener?._isRegistered()) return;
 			binding.listener = cc.EventListener.create({
 				event: cc.EventListener.MOUSE,
+				//判斷滑鼠目前停在哪張卡片，停留滿 600 毫秒後顯示效果
 				onMouseMove(event) {
 					const location = event.getLocation();
-					if (!binding.record || !isWeaponHit(image, location)) {
+					if (!binding.record || !isCardHit(image, location)) {
 						if (hovering?.image === image) hideTooltip();
 						return;
 					}
-					//同一事件按畫面前後順序派送，只採最上方的有資料武器。
+					//同一事件按畫面前後順序派送，只採最上方有資料的卡片。
 					if (handledMoves.has(event)) return;
 					handledMoves.add(event);
 					if (hovering?.image === image) {
@@ -2914,15 +2968,17 @@ function onGameApp() {
 						return;
 					}
 					hideTooltip();
-					const hover = { image, location, record: binding.record };
+					const hover = { image, location, kind: binding.kind, record: binding.record };
 					hovering = hover;
-					hover.timer = setTimeout(() => showWeapon(hover), 700);
+					hover.timer = setTimeout(() => showCardEffects(hover), 600);
 				}
 			});
 			cc.eventManager.addListener(binding.listener, image);
 		}
-
-		function isWeaponHit(image, location) {
+		/** 
+		 * @description 確認滑鼠位於圖片的可見範圍內，並排除被前景彈窗遮住的卡片
+		 */
+		function isCardHit(image, location) {
 			const inside = image.hitTest?.(location) ?? cc.rectContainsPoint(
 				cc.rect(0, 0, image.width, image.height), image.convertToNodeSpace(location)
 			);
@@ -2935,83 +2991,140 @@ function onGameApp() {
 			}
 			return !coveringPopup;
 		}
-
+		/**
+		 *  @description 取消停留計時、清除目前的滑鼠停留狀態，再隱藏提示
+		 */
 		function hideTooltip() {
 			clearTimeout(hovering?.timer);
 			hovering = null;
 			tooltip.hidden = true;
 		}
-
+		/** 
+		 * @description 將提示放在 pointerX 與 pointerY 所指定的固定視窗座標
+		 */
 		function positionTooltip() {
-			tooltip.style.left = `${Math.max(8, Math.min(pointerX + 14, window.innerWidth - tooltip.offsetWidth - 8))}px`;
-			const top = pointerY + 18 + tooltip.offsetHeight > window.innerHeight ? pointerY - tooltip.offsetHeight - 12 : pointerY + 18;
-			tooltip.style.top = `${Math.max(8, top)}px`;
+			tooltip.style.left = `${pointerX}px`;
+			tooltip.style.top = `${pointerY}px`;
 		}
-
-		async function showWeapon(hover) {
+		/** 
+		 * @description 優先顯示卡片已有的資料，必要時查詢詳情，並確認回應仍屬於目前停留的卡片
+		 */
+		async function showCardEffects(hover) {
 			if (hovering !== hover) return;
-			if (!isWeaponHit(hover.image, hover.location)) return hideTooltip();
-			const { record } = hover;
-			const owned = record.a_weapon_id > 0;
-			const id = owned ? record.a_weapon_id : record.weapon_id;
-			const skills = getWeaponSkills(record);
-			const hasDetails = record.burst?.description && record.skills != null && skills.every(skill => skill.description);
-			if (hasDetails || !(id > 0) || !_httpClient) {
-				renderWeapon(record);
+			if (!isCardHit(hover.image, hover.location)) return hideTooltip();
+			const { kind, record } = hover;
+			const readEffects = kind === "weapon" ? getWeaponEffects : getSummonEffects;
+			const title = kind === "weapon" ? "武器效果" : "幻獸效果";
+			const { rows, complete } = readEffects(record);
+			const ownedId = record[`a_${kind}_id`];
+			const owned = ownedId > 0 && (kind === "weapon" || record.is_own !== false);
+			const id = owned ? ownedId : record[`${kind}_id`];
+			if (complete || !(id > 0) || !_httpClient) {
+				renderEffects(record.name || title, rows);
 				return;
 			}
-			const cached = detailsCache.get(record);
-			const request = cached?.id === id && cached.owned === owned && cached.expiresAt > Date.now() ?
-				cached.request : loadWeaponDetails(record, owned, id);
-			renderWeapon(record, "讀取武器效果…");
+			const request = loadCardDetails(kind, record, owned, id);
+			renderEffects(record.name || title, rows, `讀取${title}…`);
 			let details;
 			try {
 				details = await request;
 			} catch {
 				if (detailsCache.get(record)?.request === request) detailsCache.delete(record);
 				if (hovering === hover) {
-					if (isWeaponHit(hover.image, hover.location)) renderWeapon(record, "無法讀取武器效果");
+					if (isCardHit(hover.image, hover.location)) renderEffects(record.name || title, rows, `無法讀取${title}`);
 					else hideTooltip();
 				}
 				return;
 			}
 			if (hovering !== hover) return;
-			if (isWeaponHit(hover.image, hover.location)) renderWeapon({ ...record, ...details });
-			else hideTooltip();
+			if (!isCardHit(hover.image, hover.location)) return hideTooltip();
+			const updated = { ...record, ...details };
+			renderEffects(updated.name || title, readEffects(updated).rows);
 		}
-
-		function loadWeaponDetails(record, owned, id) {
-			const path = owned ? "a_weapons" : "weapons";
-			const request = Promise.resolve().then(() => _httpClient.get({
-				url: `${kh.env.urlRoot}/${path}/${id}`
-			}, "unblock")).then(response => response?.body);
-			detailsCache.set(record, { id, owned, request, expiresAt: Date.now() + 60000 });
+		/** 
+		 * @description 依卡片類型及持有狀態查詢效果，並快取同一筆查詢 60 秒
+		 */
+		function loadCardDetails(kind, record, owned, id) {
+			const key = [kind, owned, id, record.overlimit_count, record.is_aroused].join(":");
+			const cached = detailsCache.get(record);
+			if (cached?.key === key && cached.expiresAt > Date.now()) return cached.request;
+			const path = `${owned ? "a_" : ""}${kind}s`;
+			const params = { url: `${kh.env.urlRoot}/${path}/${id}` };
+			const count = Number(record.overlimit_count ?? -1);
+			if (kind === "summon" && !owned && Number.isInteger(count) && count >= 0) {
+				params.json = { overlimit_count: count };
+			}
+			const request = Promise.resolve().then(() => _httpClient.get(params, "unblock")).then(response => response?.body);
+			detailsCache.set(record, { key, request, expiresAt: Date.now() + 60000 });
 			return request;
 		}
-
-		function renderWeapon(record, message) {
-			const skills = getWeaponSkills(record);
-			const burst = record.burst;
-			if (skills.length === 0 && !burst?.name && !burst?.description && !message) return hideTooltip();
+		/** 
+		 * @description 重建共用提示內容，顯示卡片名稱、效果列表及查詢狀態
+		 */
+		function renderEffects(titleText, rows, message) {
+			if (rows.length === 0 && !message) return hideTooltip();
 			tooltip.replaceChildren();
 			const title = document.createElement("strong");
-			title.textContent = record.name || "武器效果";
+			title.textContent = titleText;
 			title.style.color = "#ffe0a1";
 			tooltip.appendChild(title);
-			for (const skill of skills) {
-				const level = skill.level ?? record.skill_level;
-				appendEffect([skill.name, level > 0 ? `Lv. ${level}` : ""].filter(Boolean).join(" "), skill.description);
-			}
-			if (burst?.name || burst?.description) appendEffect(`爆裂${burst.name ? ` · ${burst.name}` : ""}`, burst.description);
+			for (const { name, description } of rows) appendEffect(name, description);
 			if (message) appendEffect("", message);
 			tooltip.hidden = false;
 			positionTooltip();
 		}
-
-		function getWeaponSkills(record) {
-			return Object.values(record.skills ?? {}).filter(skill => skill?.name || skill?.description);
+		/** 
+		 * @description 整理武器技能的名稱、等級及爆裂效果，並判斷資料是否齊全
+		 */
+		function getWeaponEffects(record) {
+			const skills = Object.values(record.skills ?? {}).filter(skill => skill?.name || skill?.description);
+			const rows = [];
+			for (const skill of skills) {
+				const level = skill.level ?? record.skill_level;
+				const name = [skill.name, level > 0 ? `Lv. ${level}` : ""].filter(Boolean).join(" ");
+				rows.push({ name, description: skill.description });
+			}
+			const burst = record.burst;
+			if (burst?.name || burst?.description) rows.push({ name: burst.name ? `爆裂 · ${burst.name}` : "爆裂", description: burst.description });
+			return { rows, complete: burst?.description && record.skills != null && skills.every(skill => skill.description) };
 		}
-
+		/** 
+		 * @description 依突破階段整理幻獸的召喚攻擊、主效果與副效果
+		 */
+		function getSummonEffects(record) {
+			const count = Number(record.overlimit_count);
+			const stage = record.is_aroused || count > 4 ? "final" : count === 4 ? "fourth" : "before";
+			const status = record.status?.[stage];
+			const data = status ? { ...record, ...status } : record;
+			const attack = typeof data.attack === "object" && data.attack ? data.attack : data.attack_info;
+			const main = data.summon_main_effect ?? data.main_effects;
+			const sub = data.summon_sub_effect ?? data.sub_effect;
+			const rows = [];
+			const attackName = attack?.name ?? data.attack_name;
+			const attackDescription = attack?.description ?? data.attack_description;
+			if (attackName || attackDescription) {
+				const cooldown = Number(attack?.turn) > 0 ? `（${attack.turn} 回合）` : "";
+				rows.push({ name: `召喚${attackName ? ` · ${attackName}` : ""}${cooldown}`, description: attackDescription });
+			}
+			const hasMain = appendSummonEffects(rows, "MAIN", main, data.effect_description);
+			const hasSub = appendSummonEffects(rows, "SUB", sub, data.sub_effect_description);
+			return { rows, complete: attack?.description && hasMain && hasSub };
+		}
+		/** 
+		 * @description 將單筆或多筆幻獸光環整理為提示列，並支援編成卡片的簡要說明
+		 */
+		function appendSummonEffects(rows, label, effects, fallbackDescription) {
+			const entries = effects?.name || effects?.description ? [effects] : Object.values(effects ?? {});
+			const list = entries.filter(effect => effect?.name || effect?.description);
+			for (const effect of list) {
+				rows.push({ name: effect.name ? `${label} · ${effect.name}` : label, description: effect.description });
+			}
+			if (list.length === 0 && fallbackDescription) rows.push({ name: label, description: fallbackDescription });
+			return effects != null && list.every(effect => effect.description);
+		}
+		/** 
+		 * @description 新增一筆純文字效果，將說明中的 HTML 換行標籤轉成文字換行
+		 */
 		function appendEffect(name, description) {
 			const row = document.createElement("div");
 			row.style.marginTop = "4px";
@@ -3208,28 +3321,53 @@ function onGameApp() {
 		parentNode._customModeNode = modeNumTxt;
 		return modeNumTxt;
 	}
+	const ENEMY_HP_FORMATTERS = ["ja-JP", "zh-TW", "en-US"].map(locale => ({
+		small: new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }),
+		large: new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 2 }),
+		percent: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 })
+	}));
+
+	/** @description 依顯示設定同步敵方血條旁的血量文字。 */
+	function updateEnemyHpLabel(statusBar, currentHp, maxHp) {
+		const parentNode = statusBar._hpGauge?.parent;
+		if (!parentNode) return;
+		const label = getEnemyHpNode(parentNode);
+		if (label.isVisible() !== _enemyNumEnabled) label.setVisible(_enemyNumEnabled);
+		if (_enemyNumEnabled) label.setString(getEnemyHpString(currentHp, maxHp));
+	}
+
 	/**
-	 * @description 將敵方血量數字格式化顯示為中文單位
-	 * @param {number} currentHp - 當前血量
-	 * @param {number} maxHp - 最大血量
-	 * @returns {string} 格式化後的字串
+	 * @description 依遊戲語言格式化目前血量、最大血量和百分比。
+	 * @param {number|string} currentHp - 目前血量。
+	 * @param {number|string} maxHp - 最大血量。
+	 * @returns {string} 可放在血條旁的單行文字。
 	 */
 	function getEnemyHpString(currentHp, maxHp) {
-		function convertToChineseUnits(n) {
-			if (n < 10000000) return n.toLocaleString();
-			const yi = Math.floor(n / 100000000);
-			const qianwan = Math.floor((n % 100000000) / 10000000);
-			let str = "";
-			if (yi > 0) str += yi + "億";
-			if (qianwan > 0) str += qianwan + "千萬";
-			return str;
+		const { small, large, percent } = ENEMY_HP_FORMATTERS[_language] ?? ENEMY_HP_FORMATTERS[0];
+		const current = readHp(currentHp);
+		const max = readHp(maxHp);
+		const currentText = current === null ? "—" : formatHp(current);
+		if (!(max > 0)) return currentText;
+
+		const hpText = currentText + " / " + formatHp(max);
+		if (current === null) return hpText;
+
+		const ratio = Math.min(current / max, 1);
+		let percentText = percent.format(ratio);
+		//接近端點時保留血量差異，避免取整後看起來已經死亡或回滿。
+		if (current > 0 && ratio < 0.0001) percentText = "<" + percent.format(0.0001);
+		else if (current < max && ratio > 0.9999) percentText = ">" + percent.format(0.9999);
+		return hpText + " (" + percentText + ")";
+
+		function readHp(value) {
+			if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) return null;
+			const number = Number(value);
+			return Number.isFinite(number) ? Math.max(0, number) : null;
 		}
-		// if (!maxHp || maxHp === 0) return "";
-		// let hpStr = convertToChineseUnits(currentHp);
-		// let maxHpStr = convertToChineseUnits(maxHp);
-		// let result = `${hpStr} | ${maxHpStr}`;
-		// return result;
-		return convertToChineseUnits(currentHp);
+
+		function formatHp(value) {
+			return (value < 10000 ? small : large).format(value);
+		}
 	}
 	/**
 	 * @description 傳送 LOG 文字至網站頁面顯示
@@ -3909,15 +4047,12 @@ function onGameApp() {
 	 */
 	function getGameLanguage() {
 		try {
-			// 取得引入此 iframe 的外層網址
+			//取得引入此 iframe 的外層網址
 			const outerUrl = document.referrer;
 			if (outerUrl.includes("skh.johren.games")) {
 				debugLog("lauguage: cht");
 				_language = 1;
 			} else if (outerUrl.includes("d2bqgmeis0s2xb")) {
-				debugLog("lauguage: cht");
-				_language = 1;
-			} else if (outerUrl.includes("d39cq07z7xwhr4")) {
 				debugLog("lauguage: cht");
 				_language = 1;
 			} else if (outerUrl.includes("du5e2cube3h3c")) {
@@ -3977,44 +4112,73 @@ function onGameApp() {
 			return false;
 		}
 	}
-	/**
-	 * @description 解析送出給Server的字串
-	 */
-	function flushRequestQueue() {
-		//如果已經在處理中了，就直接返回，讓原本的迴圈繼續跑即可
-		if (_isProcessingHttpQueue) return;
-		//檢查如果佇列空了，就關閉處理狀態
-		if (_httpQueue.length === 0) {
-			_isProcessingHttpQueue = false;
-			return;
+	/** @description 擷取回應的狀態碼與內容，依請求編號交給佇列處理。 */
+	function enqueueHttpResponse(request, phase, result) {
+		if (!_logPacketsEnabled) return;
+		//部分失敗物件將 HTTP 回應放在 result.response，已解析的 body 優先使用。
+		const response = result?.response ?? result;
+		const body = response?.body !== undefined ? response.body : result?.body ?? response?.text;
+		enqueueHttpPacket({
+			...request,
+			phase,
+			status: response?.status ?? response?.statusCode ?? result?.status,
+			body,
+			message: phase === "error" ? result?.message ?? (typeof result === "string" ? result : undefined) : undefined
+		});
+	}
+	/** @description 在遊戲改動資料前保存快照，排入同一個請求與回應佇列。 */
+	function enqueueHttpPacket(packet) {
+		const { phase, requestId, method, url, status } = packet;
+		let text;
+		try {
+			text = JSON.stringify(packet);
+		} catch (error) {
+			//內容無法序列化時，仍保留可用來對照同一筆請求的資訊。
+			text = JSON.stringify({ phase, requestId, method, url, status, logError: error.message });
 		}
-		//逐筆處理請求佇列並記錄進場資訊
+		//入列時嘗試啟動處理，讓佇列閒置後才抵達的回應也能顯示。
+		_httpQueue.push({ phase, text });
+		flushRequestQueue();
+	}
+	/** @description 辨識會更新「再次挑戰」紀錄的原生開戰與參戰請求。 */
+	function getBattleRequestKind(method, url, json) {
+		if (method !== "post" || typeof url !== "string" || !json) return null;
+		if (/^\/a_quests\/\d+\/start$/.test(url)) return "start";
+		if (/^\/a_battles\/\d+$/.test(url)) return "join";
+		return null;
+	}
+	/** @description 持有佇列旗標時才處理傳輸資訊，戰鬥啟動資料取自送出的請求。 */
+	function flushRequestQueue() {
+		if (_isProcessingHttpQueue || _httpQueue.length === 0) return;
+
+		//從排程開始持有旗標，確保同一時間只有一批在處理。
 		_isProcessingHttpQueue = true;
-		setTimeout(function() {
-			//取出佇列中最前端資料
-			const rawJsonStr = _httpQueue.shift();
-			//有開啟顯示時,檢視字串
-			if (_logPacketsEnabled) {debugLog(rawJsonStr);}
+		setTimeout(() => {
 			try {
-				//紀錄進入戰鬥時的資訊
-				const requestObj = JSON.parse(rawJsonStr);
-				if (requestObj.url && requestObj.json) {
-					const urlPatternSelf = /^\/a_quests\/\d+\/start$/;
-					const urlPatternJoin = /^\/a_battles\/\d+$/;
-					if (urlPatternSelf.test(requestObj.url)) {
-						//自開關卡
-						_battleStartInfo = requestObj;
-					} else if (urlPatternJoin.test(requestObj.url)) {
-						//別人的關卡
-						_battleStartInfo = null;//先不紀錄
+				//先取出這一批，處理途中入列的項目留待下一批。
+				for (const { phase, text } of _httpQueue.splice(0)) {
+					try {
+						//由送出的請求保存自開關卡參數，加入他人戰鬥時清除舊資料。
+						if (phase === "request") {
+							const request = JSON.parse(text);
+							const battleRequest = getBattleRequestKind(request.method, request.url, request.json);
+							if (battleRequest === "start") {
+								_battleStartInfo = request;
+							} else if (battleRequest === "join") {
+								_battleStartInfo = null;
+							}
+						}
+						//戰鬥紀錄完成後，依介面的「傳輸」開關決定是否顯示。
+						if (_logPacketsEnabled) debugLog(text);
+					} catch (error) {
+						console.error("flushRequestQueue:", error);
 					}
-				}				
-			} catch (error) {
-				debugLog("Parsing JSON failed: " + error.message);
+				}
+			} finally {
+				//整批完成後釋放旗標，接著處理等待中的新資料。
+				_isProcessingHttpQueue = false;
+				flushRequestQueue();
 			}
-			//處裡完這一個之後，解鎖狀態，並立刻遞迴檢查下一個
-			_isProcessingHttpQueue = false;
-			flushRequestQueue();
 		}, 0);
 	}
 	/**
@@ -4230,7 +4394,7 @@ function onGameApp() {
 			const itemInfo = infoStrings.join(", ");		
 			debugLog(`${detail.event_name}(${epic.epicId})-> ${itemInfo}`);
 			epic.currencyData = currencyItems;
-			// 已達標執行商店兌換
+			//已達標執行商店兌換
 			if (needShop) {
 				for (const shopItem of epic.shopData) {
 					const shopRes = await _httpClient.post({
@@ -4243,7 +4407,7 @@ function onGameApp() {
 						debugLog(`failed to exchange for item: ${shopItem.name}`);
 					}
 				}
-				// 尋找下一個貨幣量未達標的關卡
+				//尋找下一個貨幣量未達標的關卡
 				const nextIndex = _currentEpicIndex + 1;
 				_currentEpicIndex = -1;
 				for (let i = nextIndex; i < _epicQuests.length; i++) {
@@ -4709,7 +4873,7 @@ function onGameApp() {
 			const itemNum = questWithItems ? questWithItems.required_item[0].possession_amount : 0;
 			let targetQuestId = null;
 			//道具多就刷ragnarok,否則刷expert
-			if (itemNum > 200) {
+			if (itemNum > 100) {
 				const ragnarokQuest = questRes.body.data.find((q) => q.difficulty === "ragnarok");
 				if (ragnarokQuest) targetQuestId = ragnarokQuest.quest_id;
 			} else {
@@ -5664,7 +5828,6 @@ function onGameApp() {
 			_isPublicRaidSearching = false;
 		}
 	}
-	//執行主線關卡
 	/**
 	 * @description 沿用上次的編成與支援屬性進入主線第 64 章第 2 節。
 	 */
@@ -5697,7 +5860,6 @@ function onGameApp() {
 			return false;
 		}
 	}
-	//執行Raid event
 	/**
 	 * @description 依活動道具持有量選擇 Raid 活動難度並進場。
 	 */
@@ -5930,10 +6092,32 @@ function onGameApp() {
 			return defaultData;
 		}
 	}
+	const SUPPORT_SUMMON_PRIORITIES = new Map([
+		//5012炎貴, 5021炎皇, 5024朱雀, 5028炎天獄, 5044炎天寶, 5052炎機獸, 5056炎騎, 5060炎鬼神, 5066炎鬼裝, 5076炎童話, 炎大貴
+		[0, [5076, 5066, 5060, 5044, 5028, 5056, 5052, 5021, 5012]],
+		//5014水貴, 5020水皇, 5022青龍, 5029冰天獄, 5045水天寶 ,5048水機獸, 5054水騎, 5061水鬼神, 5068水鬼裝, 5074水童話, 水大貴
+		[1, [5074, 5068, 5061, 5045, 5029, 5054, 5048, 5020, 5014]],
+		//5015風貴, 5017風皇, 5025玄武, 5030風天獄, 5040風天寶, 5051風機獸, 5058風騎, 5064風鬼神, 5069風鬼裝, 5077風童話, 風大貴
+		[2, [5077, 5069, 5064, 5040, 5030, 5058, 5051, 5017, 5015]],
+		//5013雷貴, 5019雷皇, 5023白虎, 5031雷天獄, 5041雷天寶, 5050雷機獸, 5059雷騎, 5062雷鬼神, 5070雷鬼裝, 5072雷童話, 5078雷大貴
+		[3, [5078, 5072, 5070, 5062, 5041, 5031, 5059, 5050, 5019, 5013]],
+		//5011闇貴, 5046闇皇, 5027北斗, 5033闇天獄, 5042闇天寶, 5049闇機獸, 5057闇騎, 5063闇鬼神, 5067闇鬼裝, 5073闇童話, 闇大貴
+		[4, [5073, 5067, 5063, 5042, 5033, 5057, 5049, 5046, 5011]],
+		//5016光貴, 5047光皇, 5026南斗, 5032光天獄, 5043光天寶, 5053光機獸, 5055光騎, 5065光鬼神, 5071光鬼裝, 5075光童話, 5079光大貴
+		[5, [5075, 5071, 5065, 5043, 5032, 5055, 5053, 5047, 5016]],
+	]);
+	/** @description 依屬性順位找出幻獸的列索引。無順位候選時取第一筆幻獸資料。 */
+	function getPreferredSupportSummonIndex(summonData, elementType) {
+		for (const id of SUPPORT_SUMMON_PRIORITIES.get(elementType) ?? []) {
+			const index = summonData.findIndex(supporter => supporter?.summon_info?.summon_id === id);
+			if (index !== -1) return index;
+		}
+		return summonData.findIndex(supporter => supporter?.summon_info);
+	}
 	/**
-	 * @description 取得支援幻獸, 0:火, 1:水, 2:風, 3:雷, 4:闇, 5:光, 8:幻
-	 * @param {number} elementType - 支援幻獸屬性頁
-	 * @returns {number} 回傳要使用的支援幻獸編號
+	 * @description 取得指定屬性分頁中順位最高的支援幻獸持有 ID。
+	 * @param {number} elementType - 支援幻獸屬性頁，0:火、1:水、2:風、3:雷、4:闇、5:光、8:幻。
+	 * @returns {Promise<number|null>} 選到的支援幻獸持有 ID。
 	 */
 	async function getSupportSummonId(elementType) {
 		try {
@@ -5944,81 +6128,8 @@ function onGameApp() {
 				debugLog("未找到任何支援幻獸！");
 				return null;
 			}
-			//預設第一隻
-			let selectedId = summonData[0].summon_info.a_summon_id;
-			//依幻獸屬性頁設置不同挑選條件
-			//5012炎貴, 5021炎皇, 5024朱雀, 5028炎天獄, 5044炎天寶, 5052炎機獸, 5056炎騎, 5060炎鬼神, 5066炎鬼裝, 5076炎童話, 炎大貴
-			const flamePriority = [5076, 5066, 5060, 5044, 5028, 5056, 5052, 5021, 5012];
-			//5014水貴, 5020水皇, 5022青龍, 5029冰天獄, 5045水天寶 ,5048水機獸, 5054水騎, 5061水鬼神, 5068水鬼裝, 5074水童話, 水大貴
-			const waterPriority = [5074, 5068, 5061, 5045, 5029, 5054, 5048, 5020, 5014];
-			//5015風貴, 5017風皇, 5025玄武, 5030風天獄, 5040風天寶, 5051風機獸, 5058風騎, 5064風鬼神, 5069風鬼裝, 5077風童話, 風大貴
-			const widePriority = [5077, 5069, 5064, 5040, 5030, 5058, 5051, 5017, 5015];
-			//5013雷貴, 5019雷皇, 5023白虎, 5031雷天獄, 5041雷天寶, 5050雷機獸, 5059雷騎, 5062雷鬼神, 5070雷鬼裝, 5072雷童話, 5078雷大貴
-			const thunderPriority = [5078, 5072, 5070, 5062, 5041, 5031, 5059, 5050, 5019, 5013];
-			//5011闇貴, 5046闇皇, 5027北斗, 5033闇天獄, 5042闇天寶, 5049闇機獸, 5057闇騎, 5063闇鬼神, 5067闇鬼裝, 5073闇童話, 闇大貴
-			const darknessPriority = [5073, 5067, 5063, 5042, 5033, 5057, 5049, 5046, 5011];
-			//5016光貴, 5047光皇, 5026南斗, 5032光天獄, 5043光天寶, 5053光機獸, 5055光騎, 5065光鬼神, 5071光鬼裝, 5075光童話, 光大貴
-			const lightPriority = [5075, 5071, 5065, 5043, 5032, 5055, 5053, 5047, 5016];
-			//5018幻皇
-			switch (elementType) {
-				case 0://火
-					for (const targetId of flamePriority) {
-						const match = summonData.find(/*依優先清單中的 ID 比對火屬性支援幻獸*/ summon => summon.summon_info.summon_id === targetId);
-						if (match) {
-							selectedId = match.summon_info.a_summon_id;
-							break;
-						}
-					}
-					break;
-				case 1://水
-					for (const targetId of waterPriority) {
-						const match = summonData.find(/*依優先清單中的 ID 比對水屬性支援幻獸*/ summon => summon.summon_info.summon_id === targetId);
-						if (match) {
-							selectedId = match.summon_info.a_summon_id;
-							break;
-						}
-					}
-					break;
-				case 2://風
-					for (const targetId of widePriority) {
-						const match = summonData.find(/*依優先清單中的 ID 比對風屬性支援幻獸*/ summon => summon.summon_info.summon_id === targetId);
-						if (match) {
-							selectedId = match.summon_info.a_summon_id;
-							break;
-						}
-					}
-					break;
-				case 3://雷
-					for (const targetId of thunderPriority) {
-						const match = summonData.find(/*依優先清單中的 ID 比對雷屬性支援幻獸*/ summon => summon.summon_info.summon_id === targetId);
-						if (match) {
-							selectedId = match.summon_info.a_summon_id;
-							break;
-						}
-					}
-					break;
-				case 4://闇
-					for (const targetId of darknessPriority) {
-						const match = summonData.find(/*依優先清單中的 ID 比對闇屬性支援幻獸*/ summon => summon.summon_info.summon_id === targetId);
-						if (match) {
-							selectedId = match.summon_info.a_summon_id;
-							break;
-						}
-					}
-					break;
-				case 5://光
-					for (const targetId of lightPriority) {
-						const match = summonData.find(/*依優先清單中的 ID 比對光屬性支援幻獸*/ summon => summon.summon_info.summon_id === targetId);
-						if (match) {
-							selectedId = match.summon_info.a_summon_id;
-							break;
-						}
-					}
-					break;
-				case 8://幻
-					break;
-			}
-			return selectedId;
+			const index = getPreferredSupportSummonIndex(summonData, elementType);
+			return summonData[index]?.summon_info?.a_summon_id ?? null;
 		} catch (error) {
 			debugLog("getSupportSummonId: " + error);
 			return null;
@@ -6755,10 +6866,16 @@ function onGameApp() {
 	 */
 	async function reclaimWeapons() {
 		try {
+			//清除過濾條件
+			const responseFilter = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/book_weapon",
+				json: {grade: [], special_weapon_type: [], weapon_type: [], weapon_skill: [], skill_effect_size: [], rarity: [], element_type: []}
+			}, "unblock");
+			if (responseFilter?.body?.result !== true) debugLog("fail, set filter");
 			//取得武器清單
 			const response = await _httpClient.get({
 				url: `${kh.env.urlRoot}/a_weapons`,
-				json: {page: 1, per_page: 1000}
+				json: {display_filter_name: "book_weapon", page: 1, per_page: 1000}
 			}, "unblock");
 			const weaponList = response?.body?.data;
 			if (!weaponList || weaponList.length === 0) {
@@ -6824,8 +6941,8 @@ function onGameApp() {
 			]);
 			const targetWeaponIds = weaponList
 				.filter(/*保留未裝備且未鎖定的武器*/ item => !item.is_equipped && !item.is_locked)
-				.filter(/*依稀有度或指定武器 ID 篩選回收候選*/ item => TARGET_RARITIES.has(item.rare) || EVENT_WEAPON_IDS.has(item.weapon_id) || RAID_WEAPON_IDS.has(item.weapon_id))
-				.map(/*擷取回收候選在玩家背包中的武器 ID*/ item => item.a_weapon_id);
+				.filter(/*依稀有度或指定武器ID篩選回收候選*/ item => TARGET_RARITIES.has(item.rare) || EVENT_WEAPON_IDS.has(item.weapon_id) || RAID_WEAPON_IDS.has(item.weapon_id))
+				.map(/*擷取回收候選在玩家背包中的武器ID*/ item => item.a_weapon_id);
 			debugLog("weapon count: " + targetWeaponIds.length);
 			if (targetWeaponIds.length == 0) return;
 			//還原
@@ -6850,10 +6967,16 @@ function onGameApp() {
 	 */
 	async function reclaimSummons() {
 		try {
+			//清除過濾條件
+			const responseFilter = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/book_summon",
+				json: { grade: [], rarity: [], element_type: [] }
+			}, "unblock");
+			if (responseFilter?.body?.result !== true) debugLog("fail, set filter");
 			//求取得幻獸清單
 			const response = await _httpClient.get({
 				url: `${kh.env.urlRoot}/a_summons`,
-				json: {display_filter_name: "reduct_summon", selectable_base_filter: "reductable", page: 1, per_page: 100000}
+				json: {display_filter_name: "book_summon", selectable_base_filter: "reductable", page: 1, per_page: 100000}
 			}, "unblock");
 			const summonList = response?.body?.data;
 			if (!summonList || summonList.length === 0) {
@@ -6924,12 +7047,24 @@ function onGameApp() {
 			const ssrEarrings2 = [1321,1322,1323,1324,1325,1326];//天使耳環
 			//護符 3001~3006
 			//懷錶 2001~2006
+			//清除過濾條件
+			const responseFilter1 = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/acce_category",
+				json: { category: "accessory" }
+			}, "unblock");
+			if (responseFilter1?.body?.result !== true) debugLog("fail, set filter 1");
+			const responseFilter2 = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/book_acce",
+				json: { rarity: [], element_type: [] }
+			}, "unblock");
+			if (responseFilter2?.body?.result !== true) debugLog("fail, set filter 2");
+			//搜索
 			for (let pageIndex = 1; pageIndex <= 60; pageIndex++) {
 				try {
 					//取得飾品清單
 					const response = await _httpClient.get({
 						url: `${kh.env.urlRoot}/a_accessories/`,
-						json: {display_filter_name: "book_acce",page: pageIndex, per_page: 100000, panels_per_page: 18}
+						json: {display_filter_name: "book_acce", page: pageIndex, per_page: 100000, panels_per_page: 18}
 					}, "unblock");
 					if (response && response.body && response.body.data) {
 						const accessoriesList = response.body.data;
@@ -7037,16 +7172,27 @@ function onGameApp() {
 	/**
 	 * @description 還原終端為材料與點數
 	 */
-
 	async function reclaimDeviceacces() {
 		try {
+			//清除過濾條件
+			const responseFilter1 = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/acce_category",
+				json: { category: "deviceacce" }
+			}, "unblock");
+			if (responseFilter1?.body?.result !== true) debugLog("fail, set filter 1");
+			const responseFilter2 = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/book_deviceacce",
+				json: { element_type: [], tier: [] }
+			}, "unblock");
+			if (responseFilter2?.body?.result !== true) debugLog("fail, set filter 2");
+			//搜索
 			const targetDeviceacceIds = [];
 			for (let pageIndex = 1; pageIndex <= 60; pageIndex++) {
 				//取得終端清單
 				try {
 					const response = await _httpClient.get({
 						url: `${kh.env.urlRoot}/a_accessories/`,
-						json: {display_filter_name: "reduct_deviceacce", panels_per_page: 18, selectable_base_filter: "reductable", page: pageIndex, per_page:100000}
+						json: {display_filter_name: "book_deviceacce", panels_per_page: 18, selectable_base_filter: "reductable", page: pageIndex, per_page:100000}
 					}, "unblock");
 					if (response && response.body && response.body.data) {
 						const deviceaccesList = response.body.data;
@@ -7321,8 +7467,6 @@ function onGameApp() {
 				exportData.player.from = "johren";
 			} else if (outerUrl.includes("d2bqgmeis0s2xb")) {
 				exportData.player.from = "ero-labs";
-			} else if (outerUrl.includes("d39cq07z7xwhr4")) {
-				exportData.player.from = "bana-bana";
 			} else if (outerUrl.includes("du5e2cube3h3c")) {
 				exportData.player.from = "ero-labs";
 			} else if (outerUrl.includes("nkh.dmmgames.com")) {
@@ -9027,8 +9171,7 @@ function onGameApp() {
 			if (_autoSummonEnabled) {
 				const autoState = battleWorld.autoScenarioHandler?._stateHandler?.getViewState?.()?.STATE ?? 0;
 				const job = battleWorld.characterList?.find(character => character?.isJob);
-				const useYorimitsuPlan = _autoAttackEnabled && autoState === 0 &&
-					getYorimitsuSkillSet(battleWorld, job, battleWorld.characterList?.indexOf(job));
+				const useYorimitsuPlan = _autoAttackEnabled && autoState === 0 && job?.id === 40;
 				await battleAutoSummon(useYorimitsuPlan ?
 					summon => !isYorimitsuGaugeSummon(battleWorld, summon) : undefined);
 				assertBattleLoopActive(loop);
@@ -9433,7 +9576,7 @@ function onGameApp() {
 			targetColors: ""
 		};
 		return processGeneralBattleTurn(turn, {
-			soulSkillPriorities: { 0: 5, 1: 85, 2: 86, 4: 8 },
+			soulSkillPriorities: { 0: 5, 1: 86, 2: 85, 4: 8 },
 			//更新貝多芬的旋律層數並推算本輪希望累積的顏色。
 			prepareSkillPriority() {
 				updateBeethovenMelodyState();
@@ -10016,147 +10159,152 @@ function onGameApp() {
 		}
 	}
 	//依神姬 ID 與從零開始的技能索引查找已核對的直接充能技。
-	//依序記錄作用範圍、可確認的充能量及各語系的技能名稱。
+	//依序記錄作用範圍、可確認的充能量與可選的附加條件。
 	//立即可發動 Burst 以補足 100 門檻計算，未提供數值時使用 null。
 	const HIME_BURST_GAUGE_EFFECTS = {
-		"5001:1": ["party",null,["サン・ミシェル+","聖米歇爾+","San Michel+"]],
-		"5006:1": ["ally",null,["ラブバラード+","愛之歌謠+","Love Ballad+"]],
-		"5011:0": ["self",null,["クー・ド・ヴァン+","迅雷疾風+","Coup de Vent+"]],
-		"5015:0": ["self",null,["ルーンストーム+","盧恩風暴+","Rune Storm+"]],
-		"5018:2": ["self",100,["ラウンチアウト","爆發噴射","Launch Out"]],
-		"5024:1": ["self",null,["ディメンション・バリア+","次元障壁+","Dimension Barrier+"]],
-		"5025:2": ["party",null,["闇の豊穣","闇之豐收","Dark Harvest"]],
-		"5027:1": ["self",null,["レゾリューション+","絕死覺悟+","Resolution+"]],
-		"5038:2": ["self",100,["フィニッシュインパクト+","終結爆擊+","Finish Impact+"]],
-		"5043:2": ["self",100,["キングリーベル","君權神授","Kingly Bell"]],
-		"5048:0": ["self",null,["グリムリーパー+","死神收割+","Grim Reaper+"]],
-		"5049:0": ["party",null,["ビロウスパウト+","一決勝負+","Billowing Spout+"]],
-		"5054:1": ["ally",null,["ラブバラード++","愛之歌謠++","Love Ballad++"]],
-		"5061:0": ["self",null,["ラージェデメリション+","光爆指令+","Large Demolition+"]],
-		"5062:1": ["ally",null,["アミークスエール+","友情應援+","Amicus Ale+"]],
-		"5063:2": ["self",100,["ホールイグニッション","點燃砲火","Hall Ignition"]],
-		"5070:0": ["self",null,["グルームウラップ+","陰鬱詛咒+","Groom wrap+"]],
-		"5076:0": ["self",null,["ルーンストーム++","盧恩風暴++","Rune Storm++"]],
-		"5078:1": ["party",null,["大号令+","大號令+","The Decree+"]],
-		"5079:0": ["party",null,["ディールエネルゲイア+","實現論點+","Deal Energie+"]],
-		"5082:0": ["self",null,["煩焼烈火++","煩燒烈火++","Conflagration++"]],
-		"5085:2": ["self",null,["フォーシブパルション","暈眩追擊","Forced Partition"]],
-		"5092:1": ["party",20,["サン・ミシェル++","聖米歇爾++","San Michel++"], { preBurst: true }],
-		"5102:2": ["self",null,["ソウルサティエティー","靈魂饜足","Soul Satiety"]],
-		"5104:2": ["self",100,["キングリーベル+","君權神授+","Kingly Bell+"]],
-		"5105:0": ["self",null,["メルトテンプレチャー+","融化高溫+","Melt Temperature+"]],
-		"5106:1": ["self",null,["フォガブラギ+","注力光槍+","Fogablaigi+"]],
-		"5111:0": ["self",null,["クー・ド・ヴァン++","迅雷疾風+","Coup de Vent++"]],
-		"5115:2": ["self",null,["マハーカーラ+","摩訶迦羅+","Mahakala+"]],
-		"5126:1": ["party",null,["インヒアレントフォース+","內在潛力+","Inherent Force+"]],
-		"5131:0": ["self",100,["ストライキングサージ+","突波打擊+","Striking Surge+"]],
-		"5135:0": ["self",null,["イリュージョンフロック+","幻象大衣+","Illusion Flock+"]],
-		"5136:2": ["self",null,["ストラグルデシジョン","鬥爭決意","Struggle Decision"]],
-		"5137:0": ["self",null,["グリムリーパー+","看招!很厲害吧~~!+","Grim Reaper+"]],
-		"5142:0": ["party",null,["ビロウスパウト++","一決勝負++","Billowing Spout++"]],
-		"5145:0": ["self",null,["陌華斉放+","陌華齊放+","A Hundred Flowers+"]],
-		"5148:0": ["self",null,["ライブリーサンダー+","活潑閃電+","Lively Thunder+"]],
-		"5155:2": ["self",100,["ギベリ・ジャートヴァ","能量收穫","Aqua Harvest"]],
-		"5156:1": ["self",100,["忠勇義烈+","Loyalty, Courage, Righteousness, and Valor+"]],
-		"5159:0": ["self",null,["アントールドレイ+","祕密光線+","Untold Ray+"]],
-		"5164:2": ["self",100,["ブリングアウト","發揮潛力","Bring Out"]],
-		"5178:0": ["party",null,["キャンディメイキング+","製作糖果+","Candy Making+"]],
-		"5188:2": ["self",100,["プリズムブレイブ","稜鏡無畏","Prismatic Brave"]],
-		"5192:0": ["self",100,["召遊スピンアトップ+","召遊獨樂+","Spin a Top+"]],
-		"5192:1": ["self",100,["召遊バトルドア+","召遊羽子板+","Battle Door+"]],
-		"5196:0": ["self",null,["グルームウラップ++","陰鬱詛咒++","Groom wrap++"]],
-		"5198:1": ["party",null,["ストレンジテイスト+","奇異口味+","Strange Taste+"]],
-		"5216:0": ["party",null,["ディールエネルゲイア++","實現論點++","Deal Energie++"]],
-		"5223:2": ["self",100,["トリックインダクション","搗蛋誘導","Trick Induction"]],
-		"5225:1": ["self",null,["レゾリューション++","絕死覺悟++","Resolution++"]],
-		"5242:0": ["self",100,["ミッドナイト・ブースター+","午夜擁護者+","Midnight Booster+"]],
-		"5271:1": ["self",null,["フォガブラギ++","注力光槍++","Fogablaigi++"]],
-		"5276:0": ["party",null,["アンリッシュライズ+","深陷泥沼+","Unleash Rise+"]],
-		"5278:2": ["self",100,["サマーテンション","夏日激情","Summer Tension."]],
-		"5280:1": ["ally",null,["アミークスエール++","友情應援++","Amicus Ale++"]],
-		"5288:0": ["self",100,["血気解放+","血氣釋放+","Blood Liberation+"]],
-		"5309:1": ["party",null,["ルミネッセンスプリズム+","發光稜鏡+","Luminescence Prism+"]],
-		"5311:2": ["self",100,["グルームリンギング","憂鬱鈴音","Groom Ringing"]],
-		"5315:0": ["party",null,["戦術運用システム+","戰術運用系統+","Tactical Operation System+"]],
-		"5325:2": ["self",null,["ソウルサティエティー+","靈魂饜足+","Soul Satiety+"]],
-		"5326:0": ["self",null,["尽忠報刃+","盡忠報刃+","Loyalty and the Blade+"]],
-		"5487:1": ["party",10,["ディヴァインウィング+","神聖之翼+","Divine Wing+"], { preBurst: true }],
-		"5487:3": ["party",200,["[HELIX]ニケ","[HELIX]尼凱","[HELIX] Nike"], { element: 0, cleanse: true, oncePerBattle: true }],
-		"5489:3": ["party",200,["[HELIX]バアル","[HELIX]巴爾","[HELIX] Baal"], { element: 2, oncePerBattle: true }],
-		"5517:0": ["party",null,["準備はできてますかー!?+","準備好了嗎——!?+","Are You Ready—!?+"]],
-		"9002:2": ["party",null,["クティノスアギオ","神獸之威","Ktenos Agio"]],
+		"5001:1": ["party",null],
+		"5006:1": ["ally",null],
+		"5011:0": ["self",null],
+		"5015:0": ["self",null],
+		"5018:2": ["self",100],
+		"5024:1": ["self",null],
+		"5025:2": ["party",null],
+		"5027:1": ["self",null],
+		"5038:2": ["self",100, { requiresInstantBurst: true }],
+		"5043:2": ["self",100],
+		"5048:0": ["self",null],
+		"5049:0": ["party",null],
+		"5054:1": ["ally",null],
+		"5061:0": ["self",null],
+		"5062:1": ["ally",null],
+		"5063:2": ["self",100],
+		"5070:0": ["self",null],
+		"5076:0": ["self",null],
+		"5078:1": ["party",null],
+		"5079:0": ["party",null],
+		"5082:0": ["self",null],
+		"5085:2": ["self",null],
+		"5092:1": ["party",20],
+		"5102:2": ["self",null],
+		"5104:2": ["self",100],
+		"5105:0": ["self",null],
+		"5106:1": ["self",null],
+		"5111:0": ["self",null],
+		"5115:2": ["self",null],
+		"5126:1": ["party",null],
+		"5131:0": ["self",100],
+		"5135:0": ["self",null],
+		"5136:2": ["self",null],
+		"5137:0": ["self",null],
+		"5142:0": ["party",null],
+		"5145:0": ["self",null],
+		"5148:0": ["self",null],
+		"5155:2": ["self",100],
+		"5156:1": ["self",100],
+		"5159:0": ["self",null],
+		"5164:2": ["self",100],
+		"5178:0": ["party",null],
+		"5188:2": ["self",100],
+		"5192:0": ["self",100],
+		"5192:1": ["self",100],
+		"5196:0": ["self",null],
+		"5198:1": ["party",null],
+		"5216:0": ["party",null],
+		"5223:2": ["self",100],
+		"5225:1": ["self",null],
+		"5242:0": ["self",100],
+		"5271:1": ["self",null],
+		"5276:0": ["party",null],
+		"5278:2": ["self",100],
+		"5280:1": ["ally",null],
+		"5288:0": ["self",100],
+		"5309:1": ["party",null],
+		"5311:2": ["self",100],
+		"5315:0": ["party",null],
+		"5325:2": ["self",null],
+		"5326:0": ["self",null],
+		"5487:1": ["party",10, { preBurst: true }],
+		"5487:3": ["party",200, { element: 0, cleanse: true, oncePerBattle: true }],
+		"5489:3": ["party",200, { element: 2, oncePerBattle: true }],
+		"5517:0": ["party",null],
+		"9002:2": ["party",null],
 	};
 	/**
-	 * @description 依神姬 ID、技能索引及當前裝備的技能名稱，辨識已核對的 SSR 直接充能效果。
+	 * @description 依神姬 ID 與技能索引取得已核對的 SSR 直接充能效果。
 	 * @param {object} character - 當前前排角色。
 	 * @param {object} skill - 遊戲引擎中的技能物件。
 	 * @returns {object|null} 作用範圍、已確認的充能量與額外用途。
 	 */
 	function getHimeBurstGaugeEffect(character, skill) {
 		if (!character || character.isJob || !skill) return null;
+		//遊戲技能索引從 0 開始，優先使用技能物件提供的 getIndex()。
 		const index = skill.getIndex?.() ?? skill._index;
+		//角色 ID 與技能索引組成查表鍵，同一組鍵在各語系共用。
 		const effect = HIME_BURST_GAUGE_EFFECTS[character.id + ":" + index];
 		if (!effect) return null;
 
-		const data = skill.getAbilityData?.() ?? skill._abilityData;
-		const name = data?.name;
-		const [scope, amount, names, traits] = effect;
-		if (typeof name !== "string" || !names.includes(name.normalize("NFKC").trim())) return null;
+		//amount 為 null 表示充能量待確認，traits 保留屬性、解異常等額外效果。
+		const [scope, amount, { requiresInstantBurst, ...traits } = {}] = effect;
+		//覺醒提爾的三技在強化後才會讓自身立即發動 Burst。
+		if (requiresInstantBurst) {
+			const data = skill.getAbilityData?.() ?? skill._abilityData;
+			//先統一全形字元，再比對日文、中文或英文的立即 Burst 說明。
+			const description = String(data?.description ?? "").normalize("NFKC");
+			if (!/即座にバースト発動可能|立即[發発发]動爆裂|burst immediately available/i.test(description)) return null;
+		}
 		return { scope, amount, ...traits };
-	}
-	/** @description 辨識目前裝備的是賴光 2C、3C。 */
-	function getYorimitsuSkillSet(battleWorld, job, jobIndex) {
-		if (job?.id !== 40) return null;
-		const skills = battleWorld.characterAbilityList?.[jobIndex] || [];
-		const [firstSkill, ghostSkill, teamBurstSkill] = skills;
-		if (!["雷上動・破邪", "雷上动・破邪", "Thunder Bow Haja"].includes(readYorimitsuSkillName(ghostSkill)) ||
-			!["無我天翔", "无我天翔", "Selfless Soar"].includes(readYorimitsuSkillName(teamBurstSkill))) return null;
-		return { firstSkill, ghostSkill, teamBurstSkill };
 	}
 	/**
 	 * @description 依前排能量與亡靈狀態執行賴光 2C、3C 的全隊 Burst 戰法。
+	 * @param {object} turn - 目前的戰鬥迴圈、戰鬥物件、角色清單與英靈索引。
 	 */
 	async function processYorimitsuBattleTurn(turn) {
 		const { loop, battleWorld, characterList, jobIndex } = turn;
 		const job = characterList[jobIndex];
-		const skillSet = getYorimitsuSkillSet(battleWorld, job, jobIndex);
-		if (!skillSet) return processGeneralBattleTurn(turn);
-		const { firstSkill, ghostSkill, teamBurstSkill } = skillSet;
+		//按預設配置讀取固定一技、2C 與 3C 的欄位。
+		const [firstSkill, ghostSkill, teamBurstSkill] = battleWorld.characterAbilityList?.[jobIndex] || [];
 
 		const frontline = characterList.filter(/*取出仍存活的前排*/ character => character?.hp > 0);
 		if (frontline.length === 0) return;
 		const burstBanned = frontline.some(isYorimitsuBurstBanned);
+		//缺口已計入 Burst 接力。空陣列表示可以全隊 Burst，null 表示目前無法計算。
 		const missing = getYorimitsuBurstGaps(frontline);
 		const turnNumber = battleWorld.turn?.turnNumber;
 		const stage = battleWorld.stage?._currentStage;
+		//每個階段與回合各自記錄提交，等待遊戲更新技能與召喚的可用狀態。
 		if (!loop.yorimitsuTurn || loop.yorimitsuTurn.number !== turnNumber || loop.yorimitsuTurn.stage !== stage) {
 			loop.yorimitsuTurn = { number: turnNumber, stage, attemptedSkills: new Set(), attemptedSummons: new Set() };
 		}
 		const { attemptedSkills, attemptedSummons } = loop.yorimitsuTurn;
+		//槽量足夠時，轉入 Burst 前的增益、弱化與出手順序。
 		if (missing?.length === 0) {
 			return finishYorimitsuTurn(true);
 		}
-
+		//能湊足本輪 Burst 的神姬充能組合優先，保留亡靈和充能幻獸。
 		const gaugeSkill = missing ? findYorimitsuGaugeSkill(turn, frontline, missing, attemptedSkills) : null;
 		if (gaugeSkill?.finishesChain) return queueYorimitsuSkill(turn, gaugeSkill, attemptedSkills);
 
 		if (job?.hp > 0 && !burstBanned) {
 			const ghosts = readYorimitsuGhostCount(battleWorld, jobIndex);
-			const teamBurstConditions = teamBurstSkill.getAbilityData?.() ?? teamBurstSkill._abilityData;
+			const teamBurstConditions = teamBurstSkill?.getAbilityData?.() ?? teamBurstSkill?._abilityData;
+			//3C 需要五個亡靈，讀不到層數時依遊戲回傳的 3C 發動條件判斷。
 			const hasGhosts = ghosts === null ? teamBurstConditions?.is_condition_satisfy === true : ghosts >= 5;
 			if (missing && hasGhosts &&
 				canQueueYorimitsuSkill(job, teamBurstSkill, attemptedSkills)) {
 				return queueYorimitsuSkill(turn, { character: job, skill: teamBurstSkill }, attemptedSkills);
 			}
+			//3C 暫時無法施放時，再找能補齊最大缺口的北斗星君。
 			const summon = missing && findYorimitsuGaugeSummon(battleWorld, missing, attemptedSummons);
 			if (summon) {
 				assertBattleLoopActive(loop);
 				if (!isAttackButtonReady(battleWorld) || battleWorld.bufferedInputController.getLength() > 0) return;
+				//先記錄本次召喚，再提交原生指令，避免監控重複入列。
 				attemptedSummons.add(summon.index);
 				await kh.createInstance("SummonBufferedInput", [summon.index]).execute();
 				_playerActionTime = Date.now();
 				return;
 			}
+			//需要累積亡靈時，按一技、2C 的順序找目前可用的一招。
 			if (ghosts === null || ghosts < 5) {
 				const producer = [firstSkill, ghostSkill].find(/*找出可入列的亡靈生成技能*/ skill =>
 					canQueueYorimitsuSkill(job, skill, attemptedSkills));
@@ -10165,9 +10313,12 @@ function onGameApp() {
 				}
 			}
 		}
+		//能用的充能技若只補得了部分缺口，仍先提交，再依最新槽量重算。
 		if (gaugeSkill) return queueYorimitsuSkill(turn, gaugeSkill, attemptedSkills);
 		return finishYorimitsuTurn(false);
-
+		/** 
+		 * @description 交由共用流程安排剩餘技能與出手，套用賴光的技能順位和 Burst 開關
+		 */
 		async function finishYorimitsuTurn(burstOnAttack) {
 			const attacked = await processGeneralBattleTurn(turn, {
 				burstOnAttack,
@@ -10175,15 +10326,18 @@ function onGameApp() {
 				onSkillAttempt: (character, index) => attemptedSkills.add(yorimitsuSkillKey(character, index)),
 				prepareSkillPriority(needRecover) {
 					return (character, skill, priority) => {
+						//優先級 99 表示略過。賴光的一技、2C、3C 由上方專用流程安排。
 						if (attemptedSkills.has(yorimitsuSkillKey(character, skill._index))) return 99;
 						if (character === job && [firstSkill, ghostSkill, teamBurstSkill].includes(skill)) return 99;
 						const data = skill.getAbilityData?.() ?? skill._abilityData;
 						const description = String(data?.description ?? "").normalize("NFKC");
+						//破竹猛進留給全隊 Burst，排在其他可用的增傷技能之後。
 						if (character === job && isYorimitsuBurstDamagePlus(skill, description)) {
 							return burstOnAttack ? 98 : 99;
 						}
 						const gaugeEffect = getHimeBurstGaugeEffect(character, skill);
 						const cleanse = gaugeEffect?.cleanse || /状態異常.{0,8}(回復|解除)|異常狀態.{0,8}(恢復|解除)|解除.{0,12}異常|(?:remove|cure|cleanse).{0,18}(?:ailment|debuff)/i.test(description);
+						//判斷解除異常的技能能否作用於禁爆隊友，或隊伍是否有其他異常需要解除。
 						const canLiftBurstBan = burstBanned && frontline.some(member =>
 							isYorimitsuBurstBanned(member) && isYorimitsuGaugeRecipient(member, gaugeEffect?.element));
 						if (cleanse && (canLiftBurstBan || needRecover())) return Math.min(priority, 20);
@@ -10203,7 +10357,9 @@ function onGameApp() {
 	function isYorimitsuBurstBanned(character) {
 		return character.isBurstBanned === true || Boolean(character._avatarData?.is_burst_banned);
 	}
-	/** @description 計算站位接力後仍缺的槽。null 表示無法規劃全隊 Burst。 */
+	/** 
+	 * @description 計算站位接力後仍缺的槽。null 表示無法規劃全隊 Burst
+	 */
 	function getYorimitsuBurstGaps(frontline) {
 		const missing = [];
 		for (const [position, character] of frontline.entries()) {
@@ -10573,7 +10729,7 @@ function onGameApp() {
 		}
 		return true;
 	}
-	/** @description 在當次選幻獸場景各點一次支援幻獸與隊伍確認。 */
+	/** @description 自動點選目前屬性分頁中順位最高的支援幻獸，再確認隊伍。 */
 	async function onQuestSummonSelection(scene) {
 		if (!_isAutoDeployEnabled || !scene || cc.director.getRunningScene() !== scene ||
 			(scene.sceneName !== "q_002" && scene.sceneName !== "q_009")) return;
@@ -10592,6 +10748,7 @@ function onGameApp() {
 		try {
 			const partyPopup = scene.seekWidgetByName("party_change");
 			if (partyPopup?.getUserData?.()) {
+				//隊伍視窗已開啟時，沿用遊戲先前選定的支援幻獸。
 				//原生流程載入隊伍後才會把觸控回呼綁到確認按鈕。
 				const confirmButton = partyPopup.seekWidgetByName("btn_blue");
 				if (!isQuestSummonButtonReady(confirmButton)) return;
@@ -10599,7 +10756,19 @@ function onGameApp() {
 				selection.confirmClicked = true;
 				await simulateTouch(confirmButton);
 			} else if (!selection.supportClicked) {
-				const supportButton = scene.seekWidgetByName("supportlist_base");
+				//等目前屬性頁的資料載入，切換頁籤時避免選到上一頁還在顯示的幻獸。
+				const list = scene._delegate?._getSupporterListController?.();
+				const renderedElement = list?._lastRenderedElementType;
+				if (renderedElement == null) return;
+				const tabIndex = list.getSeletedTabIndex();
+				const elementType = tabIndex === 6 ? 8 : tabIndex; //遊戲把幻屬分頁 6 對應至屬性 8。
+				if (elementType !== renderedElement) return;
+
+				//每列的原生資料帶有 summon_info。用相同索引讀取資料及點擊對應列的按鈕。
+				const rows = list._scrollContentNode?.getChildren() ?? [];
+				const summonData = rows.map(row => row.getUserData?.());
+				const index = getPreferredSupportSummonIndex(summonData, elementType);
+				const supportButton = rows[index]?.bfsWidgetByName("supportlist_base");
 				if (!isQuestSummonButtonReady(supportButton)) return;
 				selection.supportClicked = true;
 				await simulateTouch(supportButton);
