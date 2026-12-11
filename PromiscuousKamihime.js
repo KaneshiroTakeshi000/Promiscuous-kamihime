@@ -53,13 +53,17 @@
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/cocos2d-proj/components-pc/scenario/anim-player.html
 
 // @match        https://osapi.dmm.com/gadgets/ifr*
+// @match        https://osapi.games.dmm.com/gadgets/ifr*
 // @match        https://osapi.johren.net/gadgets/ifr*
 // @match        https://d2bqgmeis0s2xb.cloudfront.net/*
 // @match        https://du5e2cube3h3c.cloudfront.net/*
 // @match        https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html*
 
 // @require      https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js
+// @resource     gifenc https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.js
+// @resource     mediabunny https://cdn.jsdelivr.net/npm/mediabunny@1.65.2/dist/bundles/mediabunny.min.cjs
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getResourceText
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
@@ -82,11 +86,12 @@ const DEFAULT_RAID_HELP_LEVEL = 55;
 const DEFAULT_DAILY_QUEST_LEVEL_MAX = 111;
 const GAME_TOP_PATH = "/front/cocos2d-proj/components-pc/top/app.html";
 const GAME_APP_PATH = "/front/cocos2d-proj/components-pc/game/app.html";
+const DMM_GAME_FRAME_ORIGINS = ["https://osapi.dmm.com", "https://osapi.games.dmm.com"];
 const GAME_FRAME_URLS = new Set([
 	"https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html",
 	"https://d2bqgmeis0s2xb.cloudfront.net/",
 	"https://du5e2cube3h3c.cloudfront.net/",
-	"https://osapi.dmm.com/gadgets/ifr",
+	...DMM_GAME_FRAME_ORIGINS.map(origin => `${origin}/gadgets/ifr`),
 	"https://osapi.johren.net/gadgets/ifr"
 ]);
 const GAME_FRAME_ORIGINS = new Set(Array.from(GAME_FRAME_URLS, url => new URL(url).origin));
@@ -99,28 +104,78 @@ const GAME_CONTENT_ORIGINS = new Set([
 	"https://du5e2cube3h3c.cloudfront.net",
 	"https://gnkh-api-r.prod.nkh.dmmgames.com"
 ]);
+const GAME_PORTAL_PLATFORMS = new Map([
+	["https://play.games.dmm.co.jp", "dmm"],
+	["https://play.games.dmm.com", "dmm"],
+	["https://www.ero-labs.com", "ero-labs"],
+	["https://www.johren.games", "johren"],
+	["https://www.nutaku.net", "nutaku"]
+]);
+const GAME_PLATFORM_BY_ORIGIN = new Map([
+	...GAME_PORTAL_PLATFORMS,
+	...DMM_GAME_FRAME_ORIGINS.map(origin => [origin, "dmm"]),
+	["https://r.kamihimeproject.net", "dmm"],
+	["https://g.kamihimeproject.net", "dmm"],
+	["https://d2bqgmeis0s2xb.cloudfront.net", "ero-labs"],
+	["https://du5e2cube3h3c.cloudfront.net", "ero-labs"],
+	["https://osapi.johren.net", "johren"],
+	["https://gskh-api-r-zh.prod.skh.johren.games", "johren"],
+	["https://gskh-api-g-zh.prod.skh.johren.games", "johren"],
+	["https://gnkh-api-r.prod.nkh.dmmgames.com", "nutaku"]
+]);
 const GAME_FRAME_MESSAGE_CHANNEL = "promiscuous-kamihime";
+const gameStorage = createGameStorage();
 
 //都跑在Tampermonkey上了, 應該不需要再次IIFE吧
 //(function() {
 onDocumentEnd();
 /**
+ * @description 同平台的遊戲頁與外框共用設定及指令，Tampermonkey 的鍵以平台為前綴。
+ */
+function createGameStorage() {
+	const ancestors = Array.from(window.location.ancestorOrigins ?? []).reverse();
+	if (!ancestors.length && window.parent !== window) {
+		// 無 ancestorOrigins 時，從可讀取的最外層同源頁取得父框架來源。
+		let frame = window;
+		try {
+			while (frame.parent !== frame && frame.parent.location.origin === window.location.origin) {
+				frame = frame.parent;
+			}
+		} catch {
+			// 遇到跨來源父框架，使用目前頁面的 referrer。
+		}
+		if (frame.document.referrer) ancestors.push(new URL(frame.document.referrer).origin);
+	}
+	const origins = [...ancestors, window.location.origin];
+	const platform = origins.map(origin => GAME_PLATFORM_BY_ORIGIN.get(origin)).find(Boolean) ?? window.location.origin;
+	const prefix = `platform:${platform}:`;
+	// 舊機器人、連線狀態與 Firebase 救援端點無法辨識原屬平台，直接從各平台的預設值開始。
+	const platformOnlyValues = new Set(["autonomousRobot", "hideConnectingScreen", "firebaseDbUrl"]);
+
+	return {
+		getValue(key, defaultValue) {
+			const value = GM_getValue(prefix + key);
+			if (value !== undefined) return value;
+			return platformOnlyValues.has(key) ? defaultValue : GM_getValue(key, defaultValue);
+		},
+		setValue(key, value) {
+			return GM_setValue(prefix + key, value);
+		},
+		addValueChangeListener(key, callback) {
+			return GM_addValueChangeListener(prefix + key, (_key, oldValue, newValue, remote) => {
+				callback(key, oldValue, newValue, remote);
+			});
+		}
+	};
+}
+/**
  * @description 網頁載入後，程式的起點。根據目前的網域名稱判斷應載入哪一個模組。
  */
 function onDocumentEnd() {
 	try {
-		const hostname = window.location.hostname;
 		const pathname = window.location.pathname;
-		// 網站入口
-		const PORTAL_DOMAINS = [
-			"www.johren.games", 
-			"www.ero-labs.com", 
-			"www.nutaku.net", 
-			"play.games.dmm.co.jp",
-			"play.games.dmm.com"
-		];
 		//判斷是哪個頁面正在載入程式
-		if (PORTAL_DOMAINS.includes(hostname)) {
+		if (GAME_PORTAL_PLATFORMS.has(window.location.origin)) {
 			onPortal();//入口網站頁面
 		} else if (pathname === GAME_TOP_PATH) {
 			onGameTop();//內嵌遊戲起始頁
@@ -203,24 +258,90 @@ function onPortal() {
 	 * @description 自動滾動至遊戲介面
 	 */
 	function scrollToGameFrame() {
-		try {
-			let attempts = 0;
-			const maxAttempts = 20;
-			const scrollInterval = setInterval(() => {
-				const gameElement = document.getElementById('game_frame');
-				attempts++;
-				if (gameElement) {
-					clearInterval(scrollInterval);
-					const rect = gameElement.getBoundingClientRect();
-					const absoluteTop = rect.top + window.scrollY;
-					const offset = 18;
-					window.scrollTo({ top: absoluteTop + offset, behavior: 'smooth' });
-				} else if (attempts >= maxAttempts) {
-					clearInterval(scrollInterval);//Timeout
+		let animationFrame = 0;
+		let observedFrame = null;
+		let previousBounds = null;
+		const documentObserver = new MutationObserver(scheduleScroll);
+		const frameObserver = new ResizeObserver(scheduleScroll);
+		const timeout = setTimeout(stopObserving, 60000);
+
+		// 入口可能先插入空白框架，再設定來源或顯示遊戲。
+		documentObserver.observe(document.documentElement, {
+			childList: true, subtree: true, attributes: true,
+			attributeFilter: ["id", "src", "srcdoc", "hidden", "class", "style", "width", "height"]
+		});
+		document.addEventListener("load", scheduleScroll, true);
+		document.addEventListener("transitionend", scheduleScroll, true);
+		window.addEventListener("pagehide", stopObserving, { once: true });
+		scheduleScroll();
+
+		function scheduleScroll() {
+			if (!animationFrame) animationFrame = requestAnimationFrame(checkGameFrame);
+		}
+
+		function stopObserving() {
+			documentObserver.disconnect();
+			frameObserver.disconnect();
+			cancelAnimationFrame(animationFrame);
+			clearTimeout(timeout);
+			document.removeEventListener("load", scheduleScroll, true);
+			document.removeEventListener("transitionend", scheduleScroll, true);
+			window.removeEventListener("pagehide", stopObserving);
+		}
+
+		function checkGameFrame() {
+			animationFrame = 0;
+			const { frame, bounds } = findGameFrame();
+			if (frame !== observedFrame) {
+				frameObserver.disconnect();
+				if (frame) frameObserver.observe(frame);
+				observedFrame = frame;
+				previousBounds = null;
+			}
+			if (!bounds) {
+				previousBounds = null;
+				return;
+			}
+			// 等連續兩次繪製的幾何相同，避免入口重排時捲到過期的位置。
+			if (!previousBounds || bounds.top !== previousBounds.top || bounds.left !== previousBounds.left ||
+				bounds.width !== previousBounds.width || bounds.height !== previousBounds.height) {
+				previousBounds = bounds;
+				scheduleScroll();
+				return;
+			}
+			stopObserving();
+			// scrollIntoView 也會捲動包住遊戲的內層容器。
+			frame.scrollIntoView({ behavior: "instant", block: "start", inline: "nearest" });
+		}
+
+		function findGameFrame() {
+			let pendingFrame = null;
+			let fallback = null;
+			for (const frame of document.querySelectorAll("iframe[src]:not([srcdoc])")) {
+				const src = frame.getAttribute("src")?.trim();
+				if (!src) continue;
+				let url;
+				try {
+					url = new URL(src, document.baseURI);
+				} catch {
+					continue;
 				}
-			}, 1000);
-		} catch (error) {
-			console.log(error);
+				if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+				const knownSource = GAME_FRAME_URLS.has(url.origin + url.pathname) ||
+					(GAME_CONTENT_ORIGINS.has(url.origin) && (url.pathname === GAME_TOP_PATH || url.pathname === GAME_APP_PATH));
+				if (!knownSource && !frame.closest("#game_frame, iframe#game")) continue;
+
+				const bounds = frame.getBoundingClientRect();
+				const visible = frame.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ??
+					(getComputedStyle(frame).visibility === "visible");
+				if (!visible || !bounds.width || !bounds.height) {
+					pendingFrame ??= frame;
+					continue;
+				}
+				if (knownSource) return { frame, bounds };
+				fallback ??= { frame, bounds };
+			}
+			return fallback ?? { frame: pendingFrame, bounds: null };
 		}
 	}
 }
@@ -346,9 +467,9 @@ function onGameFrame() {
 		await setupGameMessageListener();//接收來至遊戲的訊號
 		await initConnectingObserver();//監聽Connecting畫面
 		await hideConnectingScreen();//不顯示Connecting畫面功能初始化
-		if (GM_getValue("noConnectingEnabled", false)) toggleConnectingKiller(true);
+		if (gameStorage.getValue("noConnectingEnabled", false)) toggleConnectingKiller(true);
 		const defaultSize = "960x640";
-		const savedSize = GM_getValue("gameScreenSize", defaultSize);
+		const savedSize = gameStorage.getValue("gameScreenSize", defaultSize);
 		const [width, height] = savedSize.split("x");
 		await adjustGameScreenSize(`${width}px`, `${height}px`);
 		await updateUIPositions();//設定面板位置
@@ -401,7 +522,7 @@ function onGameFrame() {
 					case "game_bot_interrupt":{
 						if (_autonomousRobotSelect) {
 							_autonomousRobotSelect.value = "none"; 
-							GM_setValue("autonomousRobot", "none"); 
+							gameStorage.setValue("autonomousRobot", "none"); 
 						}
 						break;}
 				}
@@ -517,9 +638,9 @@ function onGameFrame() {
 			rightRow2.style.cssText = `display: flex; align-items: center; justify-content: flex-start; width: 100%; gap: 2px;`;
 			const packetLogCheckbox = document.createElement("input");
 			packetLogCheckbox.type = "checkbox";
-			packetLogCheckbox.checked = GM_getValue("isPacketLoggingEnabled", false);
+			packetLogCheckbox.checked = gameStorage.getValue("isPacketLoggingEnabled", false);
 			const packetLogLabel = createToggleSwitch(packetLogCheckbox, "傳輸", function() {
-				GM_setValue("isPacketLoggingEnabled", this.checked);
+				gameStorage.setValue("isPacketLoggingEnabled", this.checked);
 			});
 			//微調開關尺寸與外觀
 			packetLogLabel.style.fontSize = "9px";
@@ -658,7 +779,7 @@ function onGameFrame() {
 			globalScaleSelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(globalScaleSelect);
 			const scaleOptions = [1.0, 1.5, 2.0, 8.0, 14.0, 20.0, 100.0];
-			const currentSavedScale = GM_getValue("gameTimeScale", 1.0);
+			const currentSavedScale = gameStorage.getValue("gameTimeScale", 1.0);
 			scaleOptions.forEach(function(value) {
 				//建立遊戲時間倍率選項並選取已儲存的倍率
 				const opt = document.createElement("option"); opt.value = value; opt.text = value;
@@ -668,7 +789,7 @@ function onGameFrame() {
 			globalScaleLabel.appendChild(globalScaleSelect);
 			speedArea.appendChild(globalScaleLabel);
 			//將所選遊戲時間倍率存成數值
-			globalScaleSelect.onchange = function() {GM_setValue("gameTimeScale", parseFloat(this.value));};
+			globalScaleSelect.onchange = function() {gameStorage.setValue("gameTimeScale", parseFloat(this.value));};
 			//FPS 選單,越低的FPS,CPU使用率越低
 			const fpsLabel = document.createElement("label");
 			fpsLabel.setAttribute("style", rowStyle);
@@ -677,7 +798,7 @@ function onGameFrame() {
 			fpsSelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(fpsSelect);
 			const fpsOptions = [144,60,45,30,20,15,10,5];
-			const currentSavedFps = GM_getValue("targetFps", 30);
+			const currentSavedFps = gameStorage.getValue("targetFps", 30);
 			fpsOptions.forEach(function(value) {
 				//建立畫面更新率選項並選取已儲存的更新率
 				const opt = document.createElement("option"); opt.value = value; opt.text = value;
@@ -687,7 +808,7 @@ function onGameFrame() {
 			fpsLabel.appendChild(fpsSelect);
 			speedArea.appendChild(fpsLabel);
 			//將所選畫面更新率存成整數。
-			fpsSelect.onchange = function() {GM_setValue("targetFps", parseInt(this.value, 10));};
+			fpsSelect.onchange = function() {gameStorage.setValue("targetFps", parseInt(this.value, 10));};
 			//Http的post延遲,原本預設延遲為100ms
 			const httpDelayLabel = document.createElement("label");
 			httpDelayLabel.setAttribute("style", rowStyle);
@@ -696,7 +817,7 @@ function onGameFrame() {
 			httpDelaySelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(httpDelaySelect);
 			const httpDelayOptions = [100,90,80,70,60,50,40,30,20,10,0];
-			const currentSavedHttpDelay = GM_getValue("httpDelay", 100);
+			const currentSavedHttpDelay = gameStorage.getValue("httpDelay", 100);
 			httpDelayOptions.forEach(function(value) {
 				//建立網路請求間隔選項並選取已儲存的間隔
 				const opt = document.createElement("option"); opt.value = value; opt.text = value;
@@ -705,7 +826,7 @@ function onGameFrame() {
 			});
 			httpDelayLabel.appendChild(httpDelaySelect);
 			//將所選網路請求間隔存成整數。
-			httpDelaySelect.onchange = function() {GM_setValue("httpDelay", parseInt(this.value, 10));};
+			httpDelaySelect.onchange = function() {gameStorage.setValue("httpDelay", parseInt(this.value, 10));};
 			speedArea.appendChild(httpDelayLabel);
 			//攻擊動畫加速,太快會導致戰鬥第二舞台黑畫面
 			const animationSpeedLabel = document.createElement("label");
@@ -715,7 +836,7 @@ function onGameFrame() {
 			animationSpeedSelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(animationSpeedSelect);
 			const animationSpeedOptions = [2.3, 3.2, 10.0, 40.0, 100.0];
-			const currentAnimationSpeed = GM_getValue("animationSpeedFactor", 2.3);
+			const currentAnimationSpeed = gameStorage.getValue("animationSpeedFactor", 2.3);
 			animationSpeedOptions.forEach(function(value) {
 				//建立動畫速度選項並選取已儲存的倍率
 				const opt = document.createElement("option"); opt.value = value; opt.text = value;
@@ -724,14 +845,14 @@ function onGameFrame() {
 			});
 			animationSpeedLabel.appendChild(animationSpeedSelect);
 			//將所選動畫倍率存成數值。
-			animationSpeedSelect.onchange = function() {GM_setValue("animationSpeedFactor", parseFloat(this.value));};
+			animationSpeedSelect.onchange = function() {gameStorage.setValue("animationSpeedFactor", parseFloat(this.value));};
 			speedArea.appendChild(animationSpeedLabel);
 			//取消動畫延遲勾選框,會導致技能卡住,待測試參數
 			const animationDelayCheckbox = document.createElement("input");
 			animationDelayCheckbox.type = "checkbox";
-			animationDelayCheckbox.checked = GM_getValue("skipAnimationDelay", false);
+			animationDelayCheckbox.checked = gameStorage.getValue("skipAnimationDelay", false);
 			const animaDelayLabel = createToggleSwitch(animationDelayCheckbox, "取消進場延遲", function() {
-				GM_setValue("skipAnimationDelay", this.checked);
+				gameStorage.setValue("skipAnimationDelay", this.checked);
 			});
 			speedArea.appendChild(animaDelayLabel);
 
@@ -750,7 +871,7 @@ function onGameFrame() {
 			applyButtonHoverEffect(reloadButton, true);
 			buttonGrid01.appendChild(reloadButton);
 			//送出重新載入遊戲的指令
-			reloadButton.onclick = function() {GM_setValue("triggerReload", Date.now());}
+			reloadButton.onclick = function() {gameStorage.setValue("triggerReload", Date.now());}
 			//還原武器幻獸飾品
 			const sellItemsButton=document.createElement("button");
 			sellItemsButton.innerHTML='還原';
@@ -758,7 +879,7 @@ function onGameFrame() {
 			applyButtonHoverEffect(sellItemsButton);
 			buttonGrid01.appendChild(sellItemsButton);
 			//送出自動回收道具的指令
-			sellItemsButton.onclick = function() {GM_setValue("SellItems", Date.now());};
+			sellItemsButton.onclick = function() {gameStorage.setValue("SellItems", Date.now());};
 			//清空任務
 			const clearMissionsButton=document.createElement("button");
 			clearMissionsButton.innerHTML='任務';
@@ -766,7 +887,7 @@ function onGameFrame() {
 			applyButtonHoverEffect(clearMissionsButton);
 			buttonGrid01.appendChild(clearMissionsButton);
 			//送出領取任務獎勵的指令
-			clearMissionsButton.onclick = function() {GM_setValue("ClearMissions", Date.now());};
+			clearMissionsButton.onclick = function() {gameStorage.setValue("ClearMissions", Date.now());};
 			//清空禮物箱
 			const clearPresentsButton=document.createElement("button");
 			clearPresentsButton.innerHTML='禮物箱';
@@ -774,7 +895,7 @@ function onGameFrame() {
 			applyButtonHoverEffect(clearPresentsButton);
 			buttonGrid01.appendChild(clearPresentsButton);
 			//送出領取禮物的指令
-			clearPresentsButton.onclick = function() {GM_setValue("ClearPresents", Date.now());};
+			clearPresentsButton.onclick = function() {gameStorage.setValue("ClearPresents", Date.now());};
 			mainPanel.appendChild(shortcutArea);
 			//看寢室
 			const watchEpisodesButton = document.createElement("button");
@@ -783,7 +904,7 @@ function onGameFrame() {
 			applyButtonHoverEffect(watchEpisodesButton);
 			buttonGrid01.appendChild(watchEpisodesButton);
 			//送出自動播放未讀劇情的指令
-			watchEpisodesButton.onclick = function() {GM_setValue("watchEpisodes", Date.now());};
+			watchEpisodesButton.onclick = function() {gameStorage.setValue("watchEpisodes", Date.now());};
 			//測試
 			const developerTest2Button = document.createElement("button");
 			developerTest2Button.innerHTML = '測試';
@@ -791,7 +912,7 @@ function onGameFrame() {
 			applyButtonHoverEffect(developerTest2Button);
 			buttonGrid01.appendChild(developerTest2Button);
 			//送出開發測試指令
-			developerTest2Button.onclick = function() {GM_setValue("developerTest2", Date.now());};
+			developerTest2Button.onclick = function() {gameStorage.setValue("developerTest2", Date.now());};
 			//點擊時要鎖定的按鍵,防連點
 			_actionButtonsToLock.push(sellItemsButton);
 			_actionButtonsToLock.push(clearMissionsButton);
@@ -804,25 +925,25 @@ function onGameFrame() {
 			//自動攻擊勾選框
 			const autoAttackCheckbox = document.createElement("input");
 			autoAttackCheckbox.type = "checkbox";
-			autoAttackCheckbox.checked = GM_getValue("isAutoAttackEnabled", false);
+			autoAttackCheckbox.checked = gameStorage.getValue("isAutoAttackEnabled", false);
 			const autoAttackLabel = createToggleSwitch(autoAttackCheckbox, "自動攻擊", function() {
-				GM_setValue("isAutoAttackEnabled", this.checked);
+				gameStorage.setValue("isAutoAttackEnabled", this.checked);
 			});
 			autoArea.appendChild(autoAttackLabel);
 			//自動選支援幻獸與戰鬥隊伍勾選框
 			const autoDeployCheckbox = document.createElement("input");
 			autoDeployCheckbox.type = "checkbox";
-			autoDeployCheckbox.checked = GM_getValue("isAutoDeployEnabled", false);
+			autoDeployCheckbox.checked = gameStorage.getValue("isAutoDeployEnabled", false);
 			const _autoTakeTheFieldLabel = createToggleSwitch(autoDeployCheckbox, "自動入場", function() {
-				GM_setValue("isAutoDeployEnabled", this.checked);
+				gameStorage.setValue("isAutoDeployEnabled", this.checked);
 			});
 			autoArea.appendChild(_autoTakeTheFieldLabel);
 			//自動連續挑戰勾選框
 			const autoRetryCheckbox = document.createElement("input");
 			autoRetryCheckbox.type = "checkbox";
-			autoRetryCheckbox.checked = GM_getValue("isAutoRetryEnabled", false);
+			autoRetryCheckbox.checked = gameStorage.getValue("isAutoRetryEnabled", false);
 			const autoRetryLabel = createToggleSwitch(autoRetryCheckbox, "連續挑戰", function() {
-				GM_setValue("isAutoRetryEnabled", this.checked);
+				gameStorage.setValue("isAutoRetryEnabled", this.checked);
 			});
 			autoArea.appendChild(autoRetryLabel);
 			/** @constant {Object[]} 要使用的 robot 選項清單 */
@@ -846,7 +967,7 @@ function onGameFrame() {
 			_autonomousRobotSelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(_autonomousRobotSelect);
 			const myCurrentRobot = "none";
-			GM_setValue("autonomousRobot", myCurrentRobot);
+			gameStorage.setValue("autonomousRobot", myCurrentRobot);
 			robotOptions.forEach(function(optData) {
 				const opt = document.createElement("option"); opt.value = optData.value; opt.text = optData.text;
 				if (optData.value === myCurrentRobot) opt.selected = true;
@@ -854,7 +975,7 @@ function onGameFrame() {
 			});
 			autonomousRobotLabel.appendChild(_autonomousRobotSelect);
 			//儲存所選的自動化模式。
-			_autonomousRobotSelect.onchange = function() {GM_setValue("autonomousRobot", this.value);};
+			_autonomousRobotSelect.onchange = function() {gameStorage.setValue("autonomousRobot", this.value);};
 			autoArea.appendChild(autonomousRobotLabel);
 
 			mainPanel.appendChild(autoArea);
@@ -961,7 +1082,7 @@ function onGameFrame() {
 				{value: "unf", text: "公+友"},
 				{value: "all", text: "全體"}
 			];
-			const myCurrentHelp = GM_getValue("myRaidHelpTarget", "none");
+			const myCurrentHelp = gameStorage.getValue("myRaidHelpTarget", "none");
 			helpOptions.forEach(function(optData) {
 				const opt = document.createElement("option"); opt.value = optData.value; opt.text = optData.text;
 				if (optData.value === myCurrentHelp) opt.selected = true;
@@ -969,7 +1090,7 @@ function onGameFrame() {
 			});
 			myHelpLabel.appendChild(myHelpSelect);
 			//儲存自己開啟 Raid 時的求援對象。
-			myHelpSelect.onchange = function() {GM_setValue("myRaidHelpTarget", this.value);};
+			myHelpSelect.onchange = function() {gameStorage.setValue("myRaidHelpTarget", this.value);};
 			advContentArea.appendChild(myHelpLabel);
 			//他人Raid的救援請求
 			const othersHelpLabel = document.createElement("label");
@@ -978,14 +1099,14 @@ function onGameFrame() {
 			const othersHelpSelect = document.createElement("select");
 			othersHelpSelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(othersHelpSelect);
-			const hisCurrentHelp = GM_getValue("othersRaidHelpTarget", "none");
+			const hisCurrentHelp = gameStorage.getValue("othersRaidHelpTarget", "none");
 			helpOptions.forEach(function(optData) {
 				const opt = document.createElement("option"); opt.value = optData.value; opt.text = optData.text;
 				if (optData.value === hisCurrentHelp) opt.selected = true;
 				othersHelpSelect.appendChild(opt);
 			});
 			othersHelpLabel.appendChild(othersHelpSelect);
-			othersHelpSelect.onchange = function() {GM_setValue("othersRaidHelpTarget", this.value);};
+			othersHelpSelect.onchange = function() {gameStorage.setValue("othersRaidHelpTarget", this.value);};
 			advContentArea.appendChild(othersHelpLabel);
 			//求援等級門檻
 			const raidHelpLevelLabel = document.createElement("label");
@@ -997,29 +1118,29 @@ function onGameFrame() {
 			raidHelpLevelInput.max = "200";
 			raidHelpLevelInput.setAttribute("style", selectStyle);
 			raidHelpLevelInput.style.padding = "2px 0px";
-			raidHelpLevelInput.value = GM_getValue("raidHelpLevel", DEFAULT_RAID_HELP_LEVEL);
+			raidHelpLevelInput.value = gameStorage.getValue("raidHelpLevel", DEFAULT_RAID_HELP_LEVEL);
 			applySelectHoverEffect(raidHelpLevelInput);
 			raidHelpLevelInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = DEFAULT_RAID_HELP_LEVEL;
-				GM_setValue("raidHelpLevel", val);
+				gameStorage.setValue("raidHelpLevel", val);
 			};
 			raidHelpLevelLabel.appendChild(raidHelpLevelInput);
 			advContentArea.appendChild(raidHelpLevelLabel);
 			//戰鬥開場自動表情符號,自動拿藥水
 			const autoStampCheckbox = document.createElement("input");
 			autoStampCheckbox.type = "checkbox";
-			autoStampCheckbox.checked = GM_getValue("isAutoEmoteEnabled", false);
+			autoStampCheckbox.checked = gameStorage.getValue("isAutoEmoteEnabled", false);
 			const autoStampLabel = createToggleSwitch(autoStampCheckbox, "開場表情", function() {
-				GM_setValue("isAutoEmoteEnabled", this.checked);
+				gameStorage.setValue("isAutoEmoteEnabled", this.checked);
 			});
 			advContentArea.appendChild(autoStampLabel);
 			//顯示 Raid 戰況
 			const raidOverviewCheckbox = document.createElement("input");
 			raidOverviewCheckbox.type = "checkbox";
-			raidOverviewCheckbox.checked = GM_getValue("isRankingEnabled", false);
+			raidOverviewCheckbox.checked = gameStorage.getValue("isRankingEnabled", false);
 			const raidOverviewLabel = createToggleSwitch(raidOverviewCheckbox, "Raid 戰況", function() {
-				GM_setValue("isRankingEnabled", this.checked);
+				gameStorage.setValue("isRankingEnabled", this.checked);
 			});
 			advContentArea.appendChild(raidOverviewLabel);
 			//進階面板
@@ -1039,7 +1160,7 @@ function onGameFrame() {
 				{ text: "1080x720", width: "1080", height: "720" },
 				{ text: "1200x800", width: "1200", height: "800" }
 			];
-			const currentSavedSize = GM_getValue("gameScreenSize", "960x640");
+			const currentSavedSize = gameStorage.getValue("gameScreenSize", "960x640");
 			sizeOptions.forEach(function(optData) {
 				const opt = document.createElement("option"); 
 				opt.value = optData.text; 
@@ -1050,77 +1171,77 @@ function onGameFrame() {
 			screenSizeLabel.appendChild(screenSizeSelect);
 			screenSizeSelect.onchange = function() {
 				const selectedVal = this.value;
-				GM_setValue("gameScreenSize", selectedVal);
+				gameStorage.setValue("gameScreenSize", selectedVal);
 				const selectedOpt = sizeOptions.find(o => o.text === selectedVal);
 				if (selectedOpt) {
 					adjustGameScreenSize(`${selectedOpt.width}px`, `${selectedOpt.height}px`);
-					GM_setValue("triggerReload", Date.now());//必須重載遊戲內容才會正常顯示
+					gameStorage.setValue("triggerReload", Date.now());//必須重載遊戲內容才會正常顯示
 				}
 			};
 			advContentArea.appendChild(screenSizeLabel);
 			//關閉connecting阻擋畫面
 			const noConnectingCheckbox = document.createElement("input");
 			noConnectingCheckbox.type = "checkbox";
-			noConnectingCheckbox.checked = GM_getValue("noConnectingEnabled", false);
+			noConnectingCheckbox.checked = gameStorage.getValue("noConnectingEnabled", false);
 			const _noConnectingLabel = createToggleSwitch(noConnectingCheckbox, "關閉Connecting", function() {
-				GM_setValue("noConnectingEnabled", this.checked);
+				gameStorage.setValue("noConnectingEnabled", this.checked);
 				toggleConnectingKiller(this.checked);
 			});
 			advContentArea.appendChild(_noConnectingLabel);
 			//關閉Error阻擋畫面
 			const noErrorPopupCheckbox = document.createElement("input");
 			noErrorPopupCheckbox.type = "checkbox";
-			noErrorPopupCheckbox.checked = GM_getValue("disableErrorPopups", false);
+			noErrorPopupCheckbox.checked = gameStorage.getValue("disableErrorPopups", false);
 			const _noErrorPopupLabel = createToggleSwitch(noErrorPopupCheckbox, "關閉Error", function() {
-				GM_setValue("disableErrorPopups", this.checked);
+				gameStorage.setValue("disableErrorPopups", this.checked);
 			});
 			advContentArea.appendChild(_noErrorPopupLabel);
 			//顯示敵方血量與怒氣
 			const enemyNumCheckbox = document.createElement("input");
 			enemyNumCheckbox.type = "checkbox";
-			enemyNumCheckbox.checked = GM_getValue("showEnemyHpValues", false);
+			enemyNumCheckbox.checked = gameStorage.getValue("showEnemyHpValues", false);
 			const enemyNumLabel = createToggleSwitch(enemyNumCheckbox, "顯示敵方血怒", function() {
-				GM_setValue("showEnemyHpValues", this.checked);
+				gameStorage.setValue("showEnemyHpValues", this.checked);
 			});
 			advContentArea.appendChild(enemyNumLabel);
 			//自動略過過場劇情
 			const isSkipScenarioCheckbox = document.createElement("input");
 			isSkipScenarioCheckbox.type = "checkbox";
-			isSkipScenarioCheckbox.checked = GM_getValue("isSkipScenario", false);
+			isSkipScenarioCheckbox.checked = gameStorage.getValue("isSkipScenario", false);
 			const isSkipScenarioLabel = createToggleSwitch(isSkipScenarioCheckbox, "自動略過劇情", function() {
-				GM_setValue("isSkipScenario", this.checked);
+				gameStorage.setValue("isSkipScenario", this.checked);
 			});
 			advContentArea.appendChild(isSkipScenarioLabel);
 			//戰鬥開場自動幻獸
 			const autoSummonCheckbox = document.createElement("input");
 			autoSummonCheckbox.type = "checkbox";
-			autoSummonCheckbox.checked = GM_getValue("isAutoSummonEnabled", false);
+			autoSummonCheckbox.checked = gameStorage.getValue("isAutoSummonEnabled", false);
 			const _autoSummonLabel = createToggleSwitch(autoSummonCheckbox, "開場招喚幻獸", function() {
-				GM_setValue("isAutoSummonEnabled", this.checked);
+				gameStorage.setValue("isAutoSummonEnabled", this.checked);
 			});
 			advContentArea.appendChild(_autoSummonLabel);
 			//戰鬥開場自動調整自動戰鬥模式(紅自動,綠自動)
 			const autoBattleModeCheckbox = document.createElement("input");
 			autoBattleModeCheckbox.type = "checkbox";
-			autoBattleModeCheckbox.checked = GM_getValue("isAutoBattleModeEnabled", false);
+			autoBattleModeCheckbox.checked = gameStorage.getValue("isAutoBattleModeEnabled", false);
 			const autoBattleModeLabel = createToggleSwitch(autoBattleModeCheckbox, "自訂紅綠自動", function() {
-				GM_setValue("isAutoBattleModeEnabled", this.checked);
+				gameStorage.setValue("isAutoBattleModeEnabled", this.checked);
 			});
 			advContentArea.appendChild(autoBattleModeLabel);
 			//自動戰鬥時閒置重整,防技能卡死
 			const autoReloadCheckbox = document.createElement("input");
 			autoReloadCheckbox.type = "checkbox";
-			autoReloadCheckbox.checked = GM_getValue("isAutoReloadEnabled", false);
+			autoReloadCheckbox.checked = gameStorage.getValue("isAutoReloadEnabled", false);
 			const autoReloadLabel = createToggleSwitch(autoReloadCheckbox, "戰鬥閒置重整", function() {
-				GM_setValue("isAutoReloadEnabled", this.checked);
+				gameStorage.setValue("isAutoReloadEnabled", this.checked);
 			});
 			advContentArea.appendChild(autoReloadLabel);
 			//結算自動補AP|BP
 			const autoApBpCheckbox = document.createElement("input");
 			autoApBpCheckbox.type = "checkbox";
-			autoApBpCheckbox.checked = GM_getValue("isAutoApBpRefillEnabled", false);
+			autoApBpCheckbox.checked = gameStorage.getValue("isAutoApBpRefillEnabled", false);
 			const autoApBpLabel = createToggleSwitch(autoApBpCheckbox, "自動補AP|BP", function() {
-				GM_setValue("isAutoApBpRefillEnabled", this.checked);
+				gameStorage.setValue("isAutoApBpRefillEnabled", this.checked);
 			});
 			advContentArea.appendChild(autoApBpLabel);
 			//建立 4列 × 2欄 的網格佈局
@@ -1133,49 +1254,49 @@ function onGameFrame() {
 			getAllDataButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(getAllDataButton);
 			buttonGrid02.appendChild(getAllDataButton);
-			getAllDataButton.onclick = function() { GM_setValue("getAllData", Date.now()); };
+			getAllDataButton.onclick = function() { gameStorage.setValue("getAllData", Date.now()); };
 			//下載遊戲快取中的圖片(預設無作用,太多紀錄會拖慢遊戲,需要時去打開flag)
 			const getCacheImageButton=document.createElement("button");
 			getCacheImageButton.innerHTML='下載圖片';
 			getCacheImageButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(getCacheImageButton);
 			buttonGrid02.appendChild(getCacheImageButton);
-			getCacheImageButton.onclick = function() {GM_setValue("getCacheImage", Date.now());};
+			getCacheImageButton.onclick = function() {gameStorage.setValue("getCacheImage", Date.now());};
 			//掃描場景
 			const getSceneButton = document.createElement("button");
 			getSceneButton.innerHTML = '場景掃描';
 			getSceneButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(getSceneButton);
 			buttonGrid02.appendChild(getSceneButton);
-			getSceneButton.onclick = function() { GM_setValue("getScene", Date.now()); };
+			getSceneButton.onclick = function() { gameStorage.setValue("getScene", Date.now()); };
 			//商店兌換
 			const shoppingButton = document.createElement("button");
 			shoppingButton.innerHTML = '商店兌換';
 			shoppingButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(shoppingButton);
 			buttonGrid02.appendChild(shoppingButton);
-			shoppingButton.onclick = function() { GM_setValue("shopping", Date.now()); };
+			shoppingButton.onclick = function() { gameStorage.setValue("shopping", Date.now()); };
 			//抽十連
 			const autoFreeGachaButton=document.createElement("button");
 			autoFreeGachaButton.innerHTML='十連';
 			autoFreeGachaButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(autoFreeGachaButton);
 			buttonGrid02.appendChild(autoFreeGachaButton);
-			autoFreeGachaButton.onclick = function() {GM_setValue("AutoFreeGacha", Date.now());};
+			autoFreeGachaButton.onclick = function() {gameStorage.setValue("AutoFreeGacha", Date.now());};
 			//抽Raid券
 			const autoRaidGachaButton=document.createElement("button");
 			autoRaidGachaButton.innerHTML='抽R券';
 			autoRaidGachaButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(autoRaidGachaButton);
 			buttonGrid02.appendChild(autoRaidGachaButton);
-			autoRaidGachaButton.onclick = function() {GM_setValue("AutoRaidGacha", Date.now());};
+			autoRaidGachaButton.onclick = function() {gameStorage.setValue("AutoRaidGacha", Date.now());};
 			//下載持有的神姬,武器,幻獸,英靈報表
 			const myInfoButton=document.createElement("button");
 			myInfoButton.innerHTML='我的資訊';
 			myInfoButton.setAttribute("style", baseBtnStyle);
 			applyButtonHoverEffect(myInfoButton);
 			buttonGrid02.appendChild(myInfoButton);
-			myInfoButton.onclick = function() {GM_setValue("MyInfo", Date.now());};
+			myInfoButton.onclick = function() {gameStorage.setValue("MyInfo", Date.now());};
 			//點擊時要鎖定的按鍵,防連點
 			_actionButtonsToLock.push(getAllDataButton);
 			_actionButtonsToLock.push(getCacheImageButton);
@@ -1196,12 +1317,12 @@ function onGameFrame() {
 			dailyLevelMaxInput.type = "number";
 			dailyLevelMaxInput.setAttribute("style", selectStyle);
 			dailyLevelMaxInput.style.padding = "2px 0px";
-			dailyLevelMaxInput.value = GM_getValue("dailyQuestLevelMax", DEFAULT_DAILY_QUEST_LEVEL_MAX);
+			dailyLevelMaxInput.value = gameStorage.getValue("dailyQuestLevelMax", DEFAULT_DAILY_QUEST_LEVEL_MAX);
 			applySelectHoverEffect(dailyLevelMaxInput);
 			dailyLevelMaxInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = DEFAULT_DAILY_QUEST_LEVEL_MAX;
-				GM_setValue("dailyQuestLevelMax", val);
+				gameStorage.setValue("dailyQuestLevelMax", val);
 			};
 			dailyLevelMaxLabel.appendChild(dailyLevelMaxInput);
 			robotDailyArea.appendChild(dailyLevelMaxLabel);
@@ -1242,7 +1363,7 @@ function onGameFrame() {
 			const dailyAccessorySelect = document.createElement("select");
 			dailyAccessorySelect.setAttribute("style", selectStyle);
 			applySelectHoverEffect(dailyAccessorySelect);
-			const dailyAccessory = Number(GM_getValue("dailyAccessory", 5));
+			const dailyAccessory = Number(gameStorage.getValue("dailyAccessory", 5));
 			accessoryOptions.forEach(function(optData) {
 				const opt = document.createElement("option");
 				opt.value = optData.value;
@@ -1251,7 +1372,7 @@ function onGameFrame() {
 				dailyAccessorySelect.appendChild(opt);
 			});
 			dailyAccessoryLabel.appendChild(dailyAccessorySelect);
-			dailyAccessorySelect.onchange = function() {GM_setValue("dailyAccessory", Number(this.value));};
+			dailyAccessorySelect.onchange = function() {gameStorage.setValue("dailyAccessory", Number(this.value));};
 			robotDailyArea.appendChild(dailyAccessoryLabel);
 			robotPanel.appendChild(robotDailyArea);
 
@@ -1266,12 +1387,12 @@ function onGameFrame() {
 			pubHpInput.step = "0.1";
 			pubHpInput.setAttribute("style", selectStyle);
 			pubHpInput.style.padding = "2px 0px";
-			pubHpInput.value = GM_getValue("publicRaidEnemyHp", 30.0);
+			pubHpInput.value = gameStorage.getValue("publicRaidEnemyHp", 30.0);
 			applySelectHoverEffect(pubHpInput);
 			pubHpInput.onchange = function() {
 				let val = parseFloat(this.value);
 				if (isNaN(val)) val = 30.0;
-				GM_setValue("publicRaidEnemyHp", val);
+				gameStorage.setValue("publicRaidEnemyHp", val);
 			};
 			pubHpLabel.appendChild(pubHpInput);
 			robotPublicArea.appendChild(pubHpLabel);
@@ -1283,12 +1404,12 @@ function onGameFrame() {
 			pubPartInput.type = "number";
 			pubPartInput.setAttribute("style", selectStyle);
 			pubPartInput.style.padding = "2px 0px";
-			pubPartInput.value = GM_getValue("publicRaidParticipants", 8);
+			pubPartInput.value = gameStorage.getValue("publicRaidParticipants", 8);
 			applySelectHoverEffect(pubPartInput);
 			pubPartInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = 8;
-				GM_setValue("publicRaidParticipants", val);
+				gameStorage.setValue("publicRaidParticipants", val);
 			};
 			pubPartLabel.appendChild(pubPartInput);
 			robotPublicArea.appendChild(pubPartLabel);
@@ -1300,12 +1421,12 @@ function onGameFrame() {
 			pubLvlMinInput.type = "number";
 			pubLvlMinInput.setAttribute("style", selectStyle);
 			pubLvlMinInput.style.padding = "2px 0px";
-			pubLvlMinInput.value = GM_getValue("publicRaidEnemyLevelMin", 109);
+			pubLvlMinInput.value = gameStorage.getValue("publicRaidEnemyLevelMin", 109);
 			applySelectHoverEffect(pubLvlMinInput);
 			pubLvlMinInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = 110;
-				GM_setValue("publicRaidEnemyLevelMin", val);
+				gameStorage.setValue("publicRaidEnemyLevelMin", val);
 			};
 			pubLvlMinLabel.appendChild(pubLvlMinInput);
 			robotPublicArea.appendChild(pubLvlMinLabel);
@@ -1317,12 +1438,12 @@ function onGameFrame() {
 			pubLvlMaxInput.type = "number";
 			pubLvlMaxInput.setAttribute("style", selectStyle);
 			pubLvlMaxInput.style.padding = "2px 0px";
-			pubLvlMaxInput.value = GM_getValue("publicRaidEnemyLevelMax", 200);
+			pubLvlMaxInput.value = gameStorage.getValue("publicRaidEnemyLevelMax", 200);
 			applySelectHoverEffect(pubLvlMaxInput);
 			pubLvlMaxInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = 110;
-				GM_setValue("publicRaidEnemyLevelMax", val);
+				gameStorage.setValue("publicRaidEnemyLevelMax", val);
 			};
 			pubLvlMaxLabel.appendChild(pubLvlMaxInput);
 			robotPublicArea.appendChild(pubLvlMaxLabel);
@@ -1340,12 +1461,12 @@ function onGameFrame() {
 			rescueIntervalInput.step = "100";
 			rescueIntervalInput.setAttribute("style", selectStyle);
 			rescueIntervalInput.style.padding = "2px 0px";
-			rescueIntervalInput.value = GM_getValue("rescueInterval", 3000);
+			rescueIntervalInput.value = gameStorage.getValue("rescueInterval", 3000);
 			applySelectHoverEffect(rescueIntervalInput);
 			rescueIntervalInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = 3000;
-				GM_setValue("rescueInterval", val);
+				gameStorage.setValue("rescueInterval", val);
 			};
 			rescueIntervalLabel.appendChild(rescueIntervalInput);
 			robotRescueArea.appendChild(rescueIntervalLabel);
@@ -1361,12 +1482,12 @@ function onGameFrame() {
 			myMinInput.type = "number";
 			myMinInput.setAttribute("style", selectStyle);
 			myMinInput.style.padding = "2px 0px";
-			myMinInput.value = GM_getValue("myRaidQuestLevelMin", 109);
+			myMinInput.value = gameStorage.getValue("myRaidQuestLevelMin", 109);
 			applySelectHoverEffect(myMinInput);
 			myMinInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = 110;
-				GM_setValue("myRaidQuestLevelMin", val);
+				gameStorage.setValue("myRaidQuestLevelMin", val);
 			};
 			myMinLabel.appendChild(myMinInput);
 			robotMyRaidArea.appendChild(myMinLabel);
@@ -1378,12 +1499,12 @@ function onGameFrame() {
 			myMaxInput.type = "number";
 			myMaxInput.setAttribute("style", selectStyle);
 			myMaxInput.style.padding = "2px 0px";
-			myMaxInput.value = GM_getValue("myRaidQuestLevelMax", 160);
+			myMaxInput.value = gameStorage.getValue("myRaidQuestLevelMax", 160);
 			applySelectHoverEffect(myMaxInput);
 			myMaxInput.onchange = function() {
 				let val = parseInt(this.value, 10);
 				if (isNaN(val)) val = 159;
-				GM_setValue("myRaidQuestLevelMax", val);
+				gameStorage.setValue("myRaidQuestLevelMax", val);
 			};
 			myMaxLabel.appendChild(myMaxInput);
 			robotMyRaidArea.appendChild(myMaxLabel);
@@ -1394,9 +1515,9 @@ function onGameFrame() {
 			//收屍者
 			const unionJanitorCheckbox = document.createElement("input");
 			unionJanitorCheckbox.type = "checkbox";
-			unionJanitorCheckbox.checked = GM_getValue("janitorMode", false);
+			unionJanitorCheckbox.checked = gameStorage.getValue("janitorMode", false);
 			const unionJanitorLabel = createToggleSwitch(unionJanitorCheckbox, "收屍者", /** @description 儲存公會戰的收屍模式開關。 */ function() {
-				GM_setValue("janitorMode", this.checked);
+				gameStorage.setValue("janitorMode", this.checked);
 			});
 			robotUnionArea.appendChild(unionJanitorLabel);
 			robotPanel.appendChild(robotUnionArea);
@@ -1415,11 +1536,11 @@ function onGameFrame() {
 			const firebaseInput = document.createElement("input");
 			firebaseInput.type = "text";
 			firebaseInput.setAttribute("style", "width:100%; box-sizing:border-box; background:rgba(30,30,35,0.8); color:#fff; border:1px solid rgba(255,200,0,0.25); border-radius:4px; font-size:10px; padding:4px; font-family:inherit; transition: all 0.2s;");
-			firebaseInput.value = GM_getValue("firebaseDbUrl", "");
+			firebaseInput.value = gameStorage.getValue("firebaseDbUrl", "");
 			firebaseInput.onmouseover = function() { this.style.borderColor = "#FFC800"; this.style.boxShadow = "0 0 6px rgba(255,200,0,0.2)"; };
 			firebaseInput.onmouseout = function() { this.style.borderColor = "rgba(255,200,0,0.25)"; this.style.boxShadow = "none"; };
 			firebaseInput.onchange = function() {
-				GM_setValue("firebaseDbUrl", this.value);
+				gameStorage.setValue("firebaseDbUrl", this.value);
 				appendDebugLog("saved Firebase URL");
 			};
 			firebaseLabel.appendChild(firebaseInput);
@@ -1544,9 +1665,9 @@ function onGameFrame() {
 					const currentStyle = window.getComputedStyle(_shieldElement);
 					//偵測顯示與隱藏
 					if (currentStyle.display !== 'none') {
-						GM_setValue("hideConnectingScreen", true);
+						gameStorage.setValue("hideConnectingScreen", true);
 					} else {
-						GM_setValue("hideConnectingScreen", false);
+						gameStorage.setValue("hideConnectingScreen", false);
 					}
 				}
 			}
@@ -1700,7 +1821,7 @@ function onGameFrame() {
 	 * @description 將資料寫入Database(Firebase)
 	 */
 	async function testFirebaseWrite() {
-		const url = GM_getValue("firebaseDbUrl", "");
+		const url = gameStorage.getValue("firebaseDbUrl", "");
 		if (!url || !url.startsWith("http")) {
 			appendDebugLog("Invalid Firebase URL, please enter a valid URL.");
 			return;
@@ -1730,7 +1851,7 @@ function onGameFrame() {
 	 * @description 從Database(Firebase)讀取資料
 	 */
 	async function testFirebaseRead() {
-		const url = GM_getValue("firebaseDbUrl", "");
+		const url = gameStorage.getValue("firebaseDbUrl", "");
 		if (!url || !url.startsWith("http")) {
 			appendDebugLog("Invalid Firebase URL, please enter a valid URL.");
 			return;
@@ -1758,31 +1879,31 @@ function onGameFrame() {
  */
 function onGameApp() {
 	const sendGameFrameMessage = createGameFrameSender();
-	let _animationSpeedFactor = GM_getValue("animationSpeedFactor", 2.3);//動畫加速
-	let _animationDelay = GM_getValue("skipAnimationDelay", false);//取消動畫延遲
-	let _autoAttackEnabled = GM_getValue("isAutoAttackEnabled", false);//自動攻擊
-	let _isAutoDeployEnabled = GM_getValue("isAutoDeployEnabled", false);//自動選擇幻獸與隊伍進場
-	let _autoRetryEnabled = GM_getValue("isAutoRetryEnabled", false);//自動再挑戰
-	let _myHelpTarget = GM_getValue("myRaidHelpTarget", "none");//自開Raid自動求援
-	let _othersHelpTarget = GM_getValue("othersRaidHelpTarget", "none");//他開Raid自動求援
-	let _raidHelpLevel = GM_getValue("raidHelpLevel", DEFAULT_RAID_HELP_LEVEL);//大於此Raid Level就自動求援
-	let _cocosTimeScale = GM_getValue("gameTimeScale", 1.0);//cocos引擎提速
-	let _cocosFps = GM_getValue("targetFps", 30);//cocos引擎FPS
-	let _httpDelay = GM_getValue("httpDelay", 100);//Http取值回應延遲
-	let _autoSummonEnabled = GM_getValue("isAutoSummonEnabled", false);//開場招喚幻獸
-	let _autoStampEnabled = GM_getValue("isAutoEmoteEnabled", false);//開場隨機表情
-	let _isRaidOverviewEnabled = GM_getValue("isRankingEnabled", false);//顯示 Raid 戰況
-	let _autoBattleModeEnabled = GM_getValue("isAutoBattleModeEnabled", false);//開場自動戰鬥模式
-	let _autoAPBPEnabled = GM_getValue("isAutoApBpRefillEnabled", false);//自動補給AP|BP
-	let _autoReloadEnabled = GM_getValue("isAutoReloadEnabled", false);//自動戰鬥時閒置重整(防卡)
+	let _animationSpeedFactor = gameStorage.getValue("animationSpeedFactor", 2.3);//動畫加速
+	let _animationDelay = gameStorage.getValue("skipAnimationDelay", false);//取消動畫延遲
+	let _autoAttackEnabled = gameStorage.getValue("isAutoAttackEnabled", false);//自動攻擊
+	let _isAutoDeployEnabled = gameStorage.getValue("isAutoDeployEnabled", false);//自動選擇幻獸與隊伍進場
+	let _autoRetryEnabled = gameStorage.getValue("isAutoRetryEnabled", false);//自動再挑戰
+	let _myHelpTarget = gameStorage.getValue("myRaidHelpTarget", "none");//自開Raid自動求援
+	let _othersHelpTarget = gameStorage.getValue("othersRaidHelpTarget", "none");//他開Raid自動求援
+	let _raidHelpLevel = gameStorage.getValue("raidHelpLevel", DEFAULT_RAID_HELP_LEVEL);//大於此Raid Level就自動求援
+	let _cocosTimeScale = gameStorage.getValue("gameTimeScale", 1.0);//cocos引擎提速
+	let _cocosFps = gameStorage.getValue("targetFps", 30);//cocos引擎FPS
+	let _httpDelay = gameStorage.getValue("httpDelay", 100);//Http取值回應延遲
+	let _autoSummonEnabled = gameStorage.getValue("isAutoSummonEnabled", false);//開場招喚幻獸
+	let _autoStampEnabled = gameStorage.getValue("isAutoEmoteEnabled", false);//開場隨機表情
+	let _isRaidOverviewEnabled = gameStorage.getValue("isRankingEnabled", false);//顯示 Raid 戰況
+	let _autoBattleModeEnabled = gameStorage.getValue("isAutoBattleModeEnabled", false);//開場自動戰鬥模式
+	let _autoAPBPEnabled = gameStorage.getValue("isAutoApBpRefillEnabled", false);//自動補給AP|BP
+	let _autoReloadEnabled = gameStorage.getValue("isAutoReloadEnabled", false);//自動戰鬥時閒置重整(防卡)
 	const _autoReloadWaiting = 16000;//閒置時間(毫秒)
-	let _logPacketsEnabled = GM_getValue("isPacketLoggingEnabled", false);//輸出傳輸資訊
-	let _connectingVisible = GM_getValue("hideConnectingScreen", false);//Connecting畫面
-	let _errorPopupVisible = GM_getValue("disableErrorPopups", false);//Error彈窗
-	let _enemyNumEnabled = GM_getValue("showEnemyHpValues", false);//顯示敵方血量數字
-	let _skipScenario = GM_getValue("isSkipScenario", false);//自動略過劇情
-	let _autonomousRobot = GM_getValue("autonomousRobot", "none");//目前使用的輔助機器人名稱
-	let _firebaseDbUrl = GM_getValue("firebaseDbUrl", "");//暫存救援ID的Database網址
+	let _logPacketsEnabled = gameStorage.getValue("isPacketLoggingEnabled", false);//輸出傳輸資訊
+	let _connectingVisible = gameStorage.getValue("hideConnectingScreen", false);//Connecting畫面
+	let _errorPopupVisible = gameStorage.getValue("disableErrorPopups", false);//Error彈窗
+	let _enemyNumEnabled = gameStorage.getValue("showEnemyHpValues", false);//顯示敵方血量數字
+	let _skipScenario = gameStorage.getValue("isSkipScenario", false);//自動略過劇情
+	let _autonomousRobot = gameStorage.getValue("autonomousRobot", "none");//目前使用的輔助機器人名稱
+	let _firebaseDbUrl = gameStorage.getValue("firebaseDbUrl", "");//暫存救援ID的Database網址
 	let _playerId = 0;//玩家ID
 	let _playerNickname = "";//玩家暱稱
 	let _isTaskProcessing = false;//任務執行鎖
@@ -1819,26 +1940,26 @@ function onGameApp() {
 	//daily robot資料區
 	let _isDailySearching = false;//避免重復執行
 	let _dailyQuests = [];//待處理的每日戰鬥關卡
-	let _dailyQuestLevelMax = GM_getValue("dailyQuestLevelMax", DEFAULT_DAILY_QUEST_LEVEL_MAX);//每日Raid關卡等級上限,大於此等級不執行
+	let _dailyQuestLevelMax = gameStorage.getValue("dailyQuestLevelMax", DEFAULT_DAILY_QUEST_LEVEL_MAX);//每日Raid關卡等級上限,大於此等級不執行
 	let _dailyElementQuestId = 37;//每日屬性任務的執行關卡
 	let _dailyMaterialQuestId = 35;//每日素材任務的執行關卡
-	let _dailyAccessoryQuestId = GM_getValue("dailyAccessory", 5);//每日飾品任務的執行關卡
+	let _dailyAccessoryQuestId = gameStorage.getValue("dailyAccessory", 5);//每日飾品任務的執行關卡
 
 	//public raid robot資料區
 	let _isPublicRaidSearching = false;//避免重復執行
-	let _publicRaidEnemyHp = GM_getValue("publicRaidEnemyHp", 30.0);//必須高於此血量(%)
-	let _publicRaidParticipants = GM_getValue("publicRaidParticipants", 8);//必須小於此人數
-	let _publicRaidEnemyLevelMin = GM_getValue("publicRaidEnemyLevelMin", 109);//必須大於此等級
-	let _publicRaidEnemyLevelMax = GM_getValue("publicRaidEnemyLevelMax", 200);//必須小於此等級
-	let _publicRaidType = GM_getValue("publicRaidType", 0);//0:一般Raid優先, 1:事件Raid優先
+	let _publicRaidEnemyHp = gameStorage.getValue("publicRaidEnemyHp", 30.0);//必須高於此血量(%)
+	let _publicRaidParticipants = gameStorage.getValue("publicRaidParticipants", 8);//必須小於此人數
+	let _publicRaidEnemyLevelMin = gameStorage.getValue("publicRaidEnemyLevelMin", 109);//必須大於此等級
+	let _publicRaidEnemyLevelMax = gameStorage.getValue("publicRaidEnemyLevelMax", 200);//必須小於此等級
+	let _publicRaidType = gameStorage.getValue("publicRaidType", 0);//0:一般Raid優先, 1:事件Raid優先
 
 	//rescue raid robot 與 my raid robot 資料區
 	let _isMyRaidSearching = false;//避免重復執行
 	let _robotRescueRaidTimerId = null;//避免重復執行
 	let _lastRescueId = "";//上一次取得的救援ID
-	let _rescueInterval = GM_getValue("rescueInterval", 3000);//救援碼詢問間隔時間(ms)
-	let _myRaidQuestLevelMin = GM_getValue("myRaidQuestLevelMin", 109);//Raid關卡等級下限,小於此等級不執行
-	let _myRaidQuestLevelMax = GM_getValue("myRaidQuestLevelMax", 160);//Raid關卡等級上限,大於此等級不執行
+	let _rescueInterval = gameStorage.getValue("rescueInterval", 3000);//救援碼詢問間隔時間(ms)
+	let _myRaidQuestLevelMin = gameStorage.getValue("myRaidQuestLevelMin", 109);//Raid關卡等級下限,小於此等級不執行
+	let _myRaidQuestLevelMax = gameStorage.getValue("myRaidQuestLevelMax", 160);//Raid關卡等級上限,大於此等級不執行
 
 	//union robot資料區
 	let _isUnionSearching = false;//避免重復執行
@@ -1846,7 +1967,7 @@ function onGameApp() {
 	let _unionPartyID = 0;//暫存隊伍
 	let _unionElement = 0;//暫存支援幻獸屬性
 	let _unionLevel = 0;//暫存進入關卡等級
-	let _janitorMode = GM_getValue("janitorMode", false);//關卡收屍者模式
+	let _janitorMode = gameStorage.getValue("janitorMode", false);//關卡收屍者模式
 
 	//raid event robot資料區
 	let _isRaidEventSearching = false;//避免重復執行
@@ -1900,45 +2021,45 @@ function onGameApp() {
 			if (_autonomousRobot !== "none") sendRobotStrike();
 
 			//監聽來自外層訊號
-			GM_addValueChangeListener("disableErrorPopups", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("disableErrorPopups", function(key, oldValue, newValue, remote) {
 				_errorPopupVisible = newValue;
 				toggleErrorKiller(_errorPopupVisible);//Error彈窗顯示
 			});
-			GM_addValueChangeListener("triggerReload", function() {
+			gameStorage.addValueChangeListener("triggerReload", function() {
 				sendGameFrameMessage({ type: "action_lock", lock: false });//恢復外層UI
 				location.reload();//重新載入遊戲
 			});
-			GM_addValueChangeListener("SellItems", async function() {
+			gameStorage.addValueChangeListener("SellItems", async function() {
 				runTaskSafely(executeItemReclamation);//還原武器幻獸飾品
 			});
-			GM_addValueChangeListener("AutoFreeGacha", async function() {
+			gameStorage.addValueChangeListener("AutoFreeGacha", async function() {
 				runTaskSafely(executeFreeGacha);//每日十連
 			});
-			GM_addValueChangeListener("AutoRaidGacha", async function() {
+			gameStorage.addValueChangeListener("AutoRaidGacha", async function() {
 				runTaskSafely(/** @description 依序處理當期和即將到期的 Raid 抽卡券。 */ async () => {
 					await executeRaidGacha();//抽當期Raid券
 					await executeExpiringRaidGacha();//抽即期Raid券
 				});
 			});
-			GM_addValueChangeListener("ClearMissions", async function() {
+			gameStorage.addValueChangeListener("ClearMissions", async function() {
 				runTaskSafely(claimMissionRewards);//清空任務欄
 			});
-			GM_addValueChangeListener("ClearPresents", async function() {
+			gameStorage.addValueChangeListener("ClearPresents", async function() {
 				runTaskSafely(collectAllPresents);//清空禮物箱
 			});
-			GM_addValueChangeListener("watchEpisodes", function() {
+			gameStorage.addValueChangeListener("watchEpisodes", function() {
 				runTaskSafely(autoPlayUnreadEpisodes);//清空未觀賞劇情
 			});
-			GM_addValueChangeListener("developerTest2", function() {
+			gameStorage.addValueChangeListener("developerTest2", function() {
 				runTaskSafely(executeDeveloperTests);//測試
 			});
-			GM_addValueChangeListener("getCacheImage", function() {
+			gameStorage.addValueChangeListener("getCacheImage", function() {
 				runTaskSafely(downloadInterceptedImages);//下載快取中的圖片
 			});
-			GM_addValueChangeListener("MyInfo", function() {
+			gameStorage.addValueChangeListener("MyInfo", function() {
 				runTaskSafely(downloadMyInformation);//下載我的資訊
 			});
-			GM_addValueChangeListener("getAllData", function() {
+			gameStorage.addValueChangeListener("getAllData", function() {
 				runTaskSafely(async () => {
 					try {
 						await exportAllHimeData();//取得所有神姬資料
@@ -1950,7 +2071,7 @@ function onGameApp() {
 					}
 				});
 			});
-			GM_addValueChangeListener("getScene", function() {
+			gameStorage.addValueChangeListener("getScene", function() {
 				runTaskSafely(async () => {
 					//取得目前遊戲場景內的節點資料
 					try {
@@ -1962,7 +2083,7 @@ function onGameApp() {
 					}
 				});
 			});
-			GM_addValueChangeListener("shopping", function() {
+			gameStorage.addValueChangeListener("shopping", function() {
 				runTaskSafely(async () => {
 					//執行商店兌換並在成功後再掃描一次
 					try {
@@ -1973,17 +2094,17 @@ function onGameApp() {
 					}
 				});
 			});
-			GM_addValueChangeListener("animationSpeedFactor", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("animationSpeedFactor", function(key, oldValue, newValue, remote) {
 				_animationSpeedFactor = newValue;
 				applyAnimationSpeed();//動畫加速
 			});
-			GM_addValueChangeListener("skipAnimationDelay", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("skipAnimationDelay", function(key, oldValue, newValue, remote) {
 				_animationDelay = newValue;//取消動畫延遲
 			});
-			GM_addValueChangeListener("isAutoAttackEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoAttackEnabled", function(key, oldValue, newValue, remote) {
 				_autoAttackEnabled = newValue;//戰鬥開始自動攻擊
 			});
-			GM_addValueChangeListener("isAutoDeployEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoDeployEnabled", function(key, oldValue, newValue, remote) {
 				_isAutoDeployEnabled = newValue;//自動選擇幻獸與隊伍進場
 				if (!newValue) {
 					cancelQuestSummonSelectionCheck();
@@ -1991,107 +2112,107 @@ function onGameApp() {
 					void onQuestSummonSelection(cc.director?.getRunningScene?.());
 				}
 			});
-			GM_addValueChangeListener("isAutoRetryEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoRetryEnabled", function(key, oldValue, newValue, remote) {
 				_autoRetryEnabled = newValue;//自動連續挑戰
 			});
-			GM_addValueChangeListener("myRaidHelpTarget", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("myRaidHelpTarget", function(key, oldValue, newValue, remote) {
 				_myHelpTarget = newValue;//自開Raid發送救援
 			});
-			GM_addValueChangeListener("othersRaidHelpTarget", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("othersRaidHelpTarget", function(key, oldValue, newValue, remote) {
 				_othersHelpTarget = newValue;//他開Raid發送救援
 			});
-			GM_addValueChangeListener("raidHelpLevel", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("raidHelpLevel", function(key, oldValue, newValue, remote) {
 				_raidHelpLevel = newValue;//小於此Raid Level就不求援
 				debugLog(`Level is below ${_raidHelpLevel}, skipping support request.`);
 			});
-			GM_addValueChangeListener("showEnemyHpValues", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("showEnemyHpValues", function(key, oldValue, newValue, remote) {
 				_enemyNumEnabled = newValue;//顯示敵方血量數字
 			});
-			GM_addValueChangeListener("isSkipScenario", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isSkipScenario", function(key, oldValue, newValue, remote) {
 				_skipScenario = newValue;//自動略過劇情
 			});
-			GM_addValueChangeListener("autonomousRobot", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("autonomousRobot", function(key, oldValue, newValue, remote) {
 				_autonomousRobot = newValue;//使用的機器人
 				robotRun("submitOrder");
 			});
-			GM_addValueChangeListener("firebaseDbUrl", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("firebaseDbUrl", function(key, oldValue, newValue, remote) {
 				_firebaseDbUrl = newValue;//更新firebase URL
 			});
-			GM_addValueChangeListener("gameTimeScale", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("gameTimeScale", function(key, oldValue, newValue, remote) {
 				_cocosTimeScale = newValue;
 				applyGlobalTimeScale();//遊戲引擎速度
 			});
-			GM_addValueChangeListener("targetFps", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("targetFps", function(key, oldValue, newValue, remote) {
 				_cocosFps = newValue;
 				applyFPS();//遊戲禎數
 			});
-			GM_addValueChangeListener("httpDelay", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("httpDelay", function(key, oldValue, newValue, remote) {
 				_httpDelay = newValue;//Http取值回應延遲
 			});
-			GM_addValueChangeListener("isAutoSummonEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoSummonEnabled", function(key, oldValue, newValue, remote) {
 				_autoSummonEnabled = newValue;//戰鬥開始招喚幻獸
 			});
-			GM_addValueChangeListener("isAutoEmoteEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoEmoteEnabled", function(key, oldValue, newValue, remote) {
 				_autoStampEnabled = newValue;//戰鬥開始發送表情
 			});
-			GM_addValueChangeListener("isRankingEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isRankingEnabled", function(key, oldValue, newValue, remote) {
 				_isRaidOverviewEnabled = newValue;
 			});
-			GM_addValueChangeListener("isAutoBattleModeEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoBattleModeEnabled", function(key, oldValue, newValue, remote) {
 				_autoBattleModeEnabled = newValue;//自訂紅綠自動
 			});
-			GM_addValueChangeListener("isAutoApBpRefillEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoApBpRefillEnabled", function(key, oldValue, newValue, remote) {
 				_autoAPBPEnabled = newValue;//結算自動補給
 			});
-			GM_addValueChangeListener("isAutoReloadEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isAutoReloadEnabled", function(key, oldValue, newValue, remote) {
 				_autoReloadEnabled = newValue;//自動戰鬥時閒置重整(防卡)
 			});
-			GM_addValueChangeListener("isPacketLoggingEnabled", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("isPacketLoggingEnabled", function(key, oldValue, newValue, remote) {
 				_logPacketsEnabled = newValue;//Http傳輸資訊
 			});
-			GM_addValueChangeListener("scenarioStart", function() {
+			gameStorage.addValueChangeListener("scenarioStart", function() {
 				onScenario();//進入劇情
 			});
-			GM_addValueChangeListener("scenarioSkip", function() {
+			gameStorage.addValueChangeListener("scenarioSkip", function() {
 				onScenarioSkip();//劇情點擊Skip
 			});
-			GM_addValueChangeListener("loveSceneStart", function() {
+			gameStorage.addValueChangeListener("loveSceneStart", function() {
 				onLoveScenes();//進入寢室
 			});
-			GM_addValueChangeListener("LoveScenesSkip", function() {
+			gameStorage.addValueChangeListener("LoveScenesSkip", function() {
 				onLoveScenesSkip();//寢室點擊Skip
 			});
-			GM_addValueChangeListener("hideConnectingScreen", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("hideConnectingScreen", function(key, oldValue, newValue, remote) {
 				_connectingVisible = newValue;//隱藏Connecting畫面
 			});
-			GM_addValueChangeListener("janitorMode", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("janitorMode", function(key, oldValue, newValue, remote) {
 				_janitorMode = newValue;//煉獄收屍者
 			});
-			GM_addValueChangeListener("dailyQuestLevelMax", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("dailyQuestLevelMax", function(key, oldValue, newValue, remote) {
 				_dailyQuestLevelMax = newValue;//每日Raid關卡等級上限
 			});
-			GM_addValueChangeListener("dailyAccessory", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("dailyAccessory", function(key, oldValue, newValue, remote) {
 				_dailyAccessoryQuestId = newValue;//每日飾品任務的執行關卡
 			});
-			GM_addValueChangeListener("rescueInterval", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("rescueInterval", function(key, oldValue, newValue, remote) {
 				_rescueInterval = newValue;//救援碼詢問間隔時間
 			});
-			GM_addValueChangeListener("myRaidQuestLevelMin", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("myRaidQuestLevelMin", function(key, oldValue, newValue, remote) {
 				_myRaidQuestLevelMin = newValue;//關卡等級下限
 			});
-			GM_addValueChangeListener("myRaidQuestLevelMax", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("myRaidQuestLevelMax", function(key, oldValue, newValue, remote) {
 				_myRaidQuestLevelMax = newValue;//關卡等級上限
 			});
-			GM_addValueChangeListener("publicRaidEnemyHp", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("publicRaidEnemyHp", function(key, oldValue, newValue, remote) {
 				_publicRaidEnemyHp = newValue;//血量閥值
 			});
-			GM_addValueChangeListener("publicRaidParticipants", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("publicRaidParticipants", function(key, oldValue, newValue, remote) {
 				_publicRaidParticipants = newValue;//人數閥值
 			});
-			GM_addValueChangeListener("publicRaidEnemyLevelMin", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("publicRaidEnemyLevelMin", function(key, oldValue, newValue, remote) {
 				_publicRaidEnemyLevelMin = newValue;//等級閥值
 			});
-			GM_addValueChangeListener("publicRaidEnemyLevelMax", function(key, oldValue, newValue, remote) {
+			gameStorage.addValueChangeListener("publicRaidEnemyLevelMax", function(key, oldValue, newValue, remote) {
 				_publicRaidEnemyLevelMax = newValue;//等級閥值
 			});
 		} catch (error) {
@@ -3192,6 +3313,39 @@ function onGameApp() {
 			const bwEnterBattleAnimationDelay = 100;//預設600毫秒
 			debugLog(`BattleWorld.ENTER_BATTLE_ANIMATION_DELAY: ${kh.BattleWorld.prototype.ENTER_BATTLE_ANIMATION_DELAY} -> ${bwEnterBattleAnimationDelay}`);
 			kh.BattleWorld.prototype.ENTER_BATTLE_ANIMATION_DELAY = bwEnterBattleAnimationDelay;
+			//Turn回合演出
+			//const turnPrototype = kh.Turn?.prototype;
+			//turnPrototype?.PLAYER_ANIMATION_TIMER = 0;//玩家
+			//turnPrototype?.TURN_ANIMATION_TIMER = 300;//我方回合,預設300毫秒
+			//turnPrototype?.ENEMY_ANIMATION_TIMER = 300;//敵方回合,預設300毫秒
+			//自動戰鬥在 NEXT 按鈕演出結束後等待再點擊
+			//const autoNextPrototype = kh.AutoScenario?.Next?.prototype;
+			//autoNextPrototype?.MOVE_TO_NEXT_STAGE_DELAY_MS = 500;//預設500毫秒
+			//換位依序淡出及淡入，復活會淡入角色，掩護則等跳位動作結束。
+			//const battleCommand = kh.BattleCommand;
+			//const revivePrototype = battleCommand?.Revive?.prototype;
+			//battleCommand?.MoveAvatar?.prototype?.FADE_SPEED = 0.2;//換位淡入淡出,預設0.2秒
+			//revivePrototype?.FADE_SPEED = 0.2;//復活淡入,預設0.2秒
+			//kh.BattleUnit?.prototype?.COVER_ANIMATION_SPEED = 0.1;//掩護跳位,預設0.1秒
+			//訊息停留與選取圈屬於畫面顯示時間。選取圈長度來自 Cocos 動作序列。
+			//kh.ResultWindow?.prototype?.MAX_SHOW_MESSAGE_TIME = 2000;//預設2000毫秒
+			//以下固定等待經過 getPromiseToDelayAnimation()，會受取消進場延遲開關控制。
+			//kh.StartAnimation?.prototype?.ANIMATION_START_DELAY = 0.1;//START播放前
+			//kh.BossAnimation?.prototype?.ANIMATION_START_DELAY = 0.1;//Boss登場前
+			//battleCommand?.Win?.prototype?.WIN_COMMAND_DELAY = 500;//勝利演出
+			//battleCommand?.Heal?.prototype?.VISUAL_EFFECT_SEQUENCE_SPEED = 200;//補血
+			//revivePrototype?.VISUAL_EFFECT_SEQUENCE_SPEED = 200;//復活
+			//battleCommand?.ApplyStatus?.prototype?.APPLY_SPEED = 300;//套用狀態
+			//battleCommand?.RemoveStatus?.prototype?.REMOVE_SPEED = 300;//移除狀態
+			//battleCommand?.SetEnemyChargeTurn?.prototype?.CHARGE_TURN_COMMAND_DELAY = 500;//充能珠更新
+			//Raid 功績的指令等待與提示停留各自計時，由 battleRaidPointsDelay() 在戰鬥開場另外調整。
+			//const raidPointsPrototype = battleCommand?.ReceiveRaidPoints?.prototype;
+			//raidPointsPrototype?.COMMAND_DURATION = 1000;//Raid 功績,預設1000毫秒
+			//raidPointsPrototype?.FADE_IN_SPEED = 0.1;//功績淡入,預設0.1秒
+			//raidPointsPrototype?.VISIBLE_DURATION = 1000;//功績停留,預設1000毫秒
+			//raidPointsPrototype?.FADE_OUT_SPEED = 1;//功績淡出,預設1秒
+			//劇情結尾自動轉場
+			//kh.scenario?.Scene?.prototype?.AUTO_TRANSITION_WAIT_TIME = 1000;//預設1000毫秒
 			//取得玩家ID
 			const apiPlayers = kh.createInstance("apiAPlayers");
 			if (apiPlayers) {
@@ -4061,7 +4215,7 @@ function onGameApp() {
 			} else if (outerUrl.includes("nkh.dmmgames.com")) {
 				debugLog("lauguage: en");
 				_language = 2;
-			} else if (outerUrl.includes("osapi.dmm.com")) {
+			} else if (DMM_GAME_FRAME_ORIGINS.some(origin => outerUrl.startsWith(`${origin}/`))) {
 				debugLog("lauguage: jp");
 				_language = 0;
 			} else if (outerUrl.includes("kamihimeproject.net")) {
@@ -7471,13 +7625,20 @@ function onGameApp() {
 				exportData.player.from = "ero-labs";
 			} else if (outerUrl.includes("nkh.dmmgames.com")) {
 				exportData.player.from = "nutaku";
-			} else if (outerUrl.includes("osapi.dmm.com")) {
+			} else if (DMM_GAME_FRAME_ORIGINS.some(origin => outerUrl.startsWith(`${origin}/`))) {
 				exportData.player.from = "dmm";
 			} else if (outerUrl.includes("kamihimeproject.net")) {
 				exportData.player.from = "dmm";
 			}
 			//持有的神姬資料, id,名稱
 			debugLog("load characters...");
+			//清除過濾條件
+			const responseFilter1 = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/book_chara",
+				json: {rarity:[], element_type:[], character_type:[], proper_weapon_type:[]}
+			}, "unblock");
+			if (responseFilter1?.body?.result !== true) debugLog("fail, set filter");
+
 			await _httpClient.post({
 				url: `${kh.env.urlRoot}/a_players/me/display_filter/book_chara`,
 				json: {rarity: [],element_type: [],character_type: [],proper_weapon_type: []}
@@ -7504,6 +7665,13 @@ function onGameApp() {
 			// }
 			//持有的幻獸資料, id,名稱
 			debugLog("load summons...");
+			//清除過濾條件
+			const responseFilter2 = await _httpClient.post({
+				url: kh.env.urlRoot + "/a_players/me/display_filter/book_summon",
+				json: { grade: [], rarity: [], element_type: [] }
+			}, "unblock");
+			if (responseFilter2?.body?.result !== true) debugLog("fail, set filter");
+			//查詢
 			await _httpClient.post({
 				url: `${kh.env.urlRoot}/a_players/me/display_filter/book_summon`,
 				json: {rarity:[],element_type:[],grade:[]}
@@ -10860,8 +11028,8 @@ function onGameScenario() {
 		const isReady = await initializationTyrano();
 		if (!isReady) return;
 		await onScenarioLoaded();
-		GM_setValue("scenarioStart", Date.now());//通知劇情啟動
-		if (GM_getValue("isSkipScenario", false)) {
+		gameStorage.setValue("scenarioStart", Date.now());//通知劇情啟動
+		if (gameStorage.getValue("isSkipScenario", false)) {
 			setTimeout(searchSkipButtons, 500);//點擊Skip
 		}
 	}
@@ -10936,7 +11104,7 @@ function onGameScenario() {
 			});
 			if (skipBtn) {
 				skipBtn.click();
-				GM_setValue("scenarioSkip", Date.now());
+				gameStorage.setValue("scenarioSkip", Date.now());
 			} else {
 				console.log("Searching for skip button...");
 				setTimeout(searchSkipButtons, 500);
@@ -10961,12 +11129,447 @@ function onLoveScenes() {
 		// }
 		//const haremSceneInstance = kh.createInstance("apiHaremScenes");
 		//const httpSuperAgentConnection = kh.createInstance("HttpSuperAgentConnection");
-		GM_setValue("loveSceneStart", Date.now());//通知寢室啟動
+		gameStorage.setValue("loveSceneStart", Date.now());//通知寢室啟動
 		hijackAutoPlayTimer();//加速撥放
 		forceEnableAutoMode();//開啟自動
-		if (GM_getValue("isSkipScenario", false)) {
+		initEpisodeDownloads();
+		if (gameStorage.getValue("isSkipScenario", false)) {
 			startUniversalSkip();//點擊Skip
 		}
+	}
+	/**
+	 * @description 依段落順序匯出整集已載入的圖集，沿用各段的 FPS。
+	 */
+	function initEpisodeDownloads() {
+		const playerElement = document.querySelector("#main-content .anim-player");
+		if (!playerElement || document.getElementById("kamihime-download-gif")) return;
+
+		const episodeFilms = new WeakMap();
+		trackEpisodeFilmsWhenReady();
+
+		const controls = document.createElement("div");
+		controls.style.cssText = "position:absolute;top:12px;left:12px;z-index:11;display:flex;align-items:center;gap:8px";
+		const gifButton = createDownloadButton("GIF");
+		const mp4Button = createDownloadButton("MP4");
+		const status = document.createElement("span");
+		status.setAttribute("role", "status");
+		status.style.cssText = "color:#fff;background:#242424";
+		controls.append(gifButton, mp4Button, status);
+		playerElement.append(controls);
+
+		// 原生播放器在 body 監聽滑鼠放開與觸控結束來推進對話。
+		for (const eventName of ["mouseup", "touchend"]) {
+			controls.addEventListener(eventName, event => event.stopPropagation());
+		}
+		gifButton.addEventListener("click", () => exportEpisode("GIF"));
+		mp4Button.addEventListener("click", () => exportEpisode("MP4"));
+
+		function createDownloadButton(format) {
+			const button = document.createElement("button");
+			button.id = `kamihime-download-${format.toLowerCase()}`;
+			button.type = "button";
+			button.textContent = `下載 ${format}`;
+			button.style.cssText = "padding:6px 10px;color:#fff;background:#242424;border:1px solid #aaa;border-radius:4px;cursor:pointer";
+			return button;
+		}
+
+		async function exportEpisode(format) {
+			if (gifButton.disabled) return;
+			gifButton.disabled = mp4Button.disabled = true;
+			status.textContent = `匯出 ${format} 中…`;
+			try {
+				const scenes = window.animScenes ?? window.parent.cc?.director?.getRunningScene?.()?.ap?.scenes ?? [];
+				rememberEpisodeFilms(scenes);
+				const segments = collectDownloadedScenes(scenes);
+				if (format === "MP4") {
+					await downloadEpisodeMp4(collectMp4Source(scenes, segments));
+				} else {
+					await downloadEpisodeGif(collectGifSource(segments));
+				}
+				status.textContent = "";
+			} catch (error) {
+				status.textContent = error.name === "SecurityError" ? "無法存取動畫來源" : error.message;
+			} finally {
+				gifButton.disabled = mp4Button.disabled = false;
+			}
+		}
+
+		function trackEpisodeFilmsWhenReady() {
+			const prototype = window.AnimPlayer?.prototype;
+			const originalStart = prototype?.start;
+			if (typeof originalStart !== "function") {
+				setTimeout(trackEpisodeFilmsWhenReady, 100);
+				return;
+			}
+
+			prototype.start = function (...args) {
+				const started = originalStart.apply(this, args);
+				rememberEpisodeFilms(this.scenes);
+				return started;
+			};
+			rememberEpisodeFilms(window.animScenes ?? []);
+		}
+
+		function rememberEpisodeFilms(scenes = []) {
+			for (const scene of scenes) {
+				const film = scene.moviePlayer?.film;
+				if (!film?.phase) continue;
+				// Film 預載時更新原清單，播放完清理時會刪掉 Film 上的 phase。
+				episodeFilms.set(scene, { phase: film.phase, frameWidth: film.viewWidth, frameHeight: film.viewHeight });
+			}
+		}
+
+		function collectDownloadedScenes(scenes) {
+			const segments = [];
+			for (const [episodeIndex, scene] of scenes.entries()) {
+				const film = episodeFilms.get(scene);
+				const loaded = film?.phase.filter(phase => phase.url && phase.frames > 0);
+				if (!loaded?.length) continue;
+
+				const fps = Number(scene.fps);
+				if (!Number.isFinite(fps) || fps < 0) throw new Error("無法讀取動畫的 FPS");
+				const stay = /^(\d+)s$/.exec(scene.stay)?.[1];
+				segments.push({
+					scene, episodeIndex, fps, holdSeconds: stay === undefined ? null : Number(stay),
+					loop: scene.repeat === undefined || (Boolean(scene.repeat) && scene.repeat !== "false"),
+					frameWidth: film.frameWidth, frameHeight: film.frameHeight,
+					phases: loaded.map(({ url, playCount, frames }) => ({
+						url: new URL(url, document.baseURI).href, playCount, frames
+					}))
+				});
+			}
+			if (!segments.length) throw new Error("目前沒有已載入的動畫圖集");
+			return segments;
+		}
+
+		function collectGifSource(segments) {
+			const phases = [];
+			let loop = true;
+			for (const segment of segments) {
+				const { fps, holdSeconds, frameWidth, frameHeight } = segment;
+				// 靜止段落每張圖集取一格，平均分配原本的停留時間。
+				const centisecondsPerFrame = fps === 0 ? 100 * (holdSeconds ?? 1) / segment.phases.length : 100 / fps;
+				// GIF 只有整檔循環開關，合成時保留所有段落的單次播放要求。
+				loop &&= segment.loop;
+				for (const { url, playCount } of segment.phases) {
+					phases.push({ url, playCount, fps, centisecondsPerFrame, frameWidth, frameHeight });
+				}
+			}
+			return { phases, loop };
+		}
+
+		function collectMp4Source(scenes, segments) {
+			const episodeIndex = scenes.findIndex(scene => scene.bgm);
+			const bgm = episodeIndex < 0 ? null : {
+				url: new URL(scenes[episodeIndex].bgm, document.baseURI).href,
+				volume: Number(scenes[episodeIndex].bgmVolume), episodeIndex
+			};
+			return {
+				bgm,
+				segments: segments.map(({ scene, ...segment }) => ({
+					...segment, dialogue: (Array.isArray(scene.talk) ? scene.talk : []).map(line => ({
+						url: line.voice ? new URL(line.voice, document.baseURI).href : null,
+						volume: Number(line.volume),
+						seconds: typeof line.words === "string" ? line.words.length / 4 : 0
+					}))
+				}))
+			};
+		}
+	}
+	/**
+	 * @description 在 Worker 逐幀編碼，完成後由播放器頁面下載。
+	 */
+	async function downloadEpisodeGif(source) {
+		const file = await encodeEpisodeMedia("gifenc", "exports", runGifEncoder, source);
+		saveEpisodeMedia(file, "kamihime-episode.gif");
+	}
+	async function downloadEpisodeMp4(source) {
+		const timeline = await prepareEpisodeMp4Audio(source);
+		const transfer = timeline.channels.map(channel => channel.buffer);
+		const file = await encodeEpisodeMedia("mediabunny", "Mediabunny", runMp4Encoder, timeline, transfer);
+		saveEpisodeMedia(file, "kamihime-episode.mp4");
+	}
+	/**
+	 * @description 以瀏覽器背景執行緒編碼，將音訊樣本移交給 MP4 Worker。
+	 */
+	async function encodeEpisodeMedia(resource, library, encode, source, transfer = []) {
+		const encoder = GM_getResourceText(resource);
+		if (!encoder) throw new Error("動畫編碼器尚未載入");
+		const script = new Blob([
+			"const exports = {};\n", encoder, "\n", loadEpisodeAtlas.toString(),
+			"\n(", encode.toString(), ")(", library, ");"
+		], { type: "text/javascript" });
+		const workerUrl = URL.createObjectURL(script);
+		let worker;
+		try {
+			worker = new Worker(workerUrl);
+			return await new Promise((resolve, reject) => {
+				worker.onmessage = ({ data: { file, error } }) => error ? reject(new Error(error)) : resolve(file);
+				worker.onerror = () => reject(new Error("無法啟動動畫編碼器"));
+				worker.postMessage(source, transfer);
+			});
+		} finally {
+			worker?.terminate();
+			URL.revokeObjectURL(workerUrl);
+		}
+	}
+	function saveEpisodeMedia(file, filename) {
+		const downloadUrl = URL.createObjectURL(file);
+		const link = document.createElement("a");
+		link.href = downloadUrl;
+		link.download = filename;
+		document.body.append(link);
+		try {
+			link.click();
+		} finally {
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+		}
+	}
+	async function loadEpisodeAtlas(url) {
+		// 優先重用播放器已載入的圖集快取，跨站仍由瀏覽器檢查 CORS。
+		const response = await fetch(url, { cache: "force-cache" });
+		if (!response.ok) throw new Error(`無法讀取動畫原檔（HTTP ${response.status}）`);
+		return createImageBitmap(await response.blob());
+	}
+	/**
+	 * @description 由 Worker 執行，依 Film 的圖集排列重建影格。
+	 */
+	function runGifEncoder(gifenc) {
+		const { GIFEncoder, quantize, applyPalette } = gifenc;
+		self.onmessage = async ({ data: { phases, loop } }) => {
+			try {
+				const gif = GIFEncoder();
+				let context;
+				let elapsedCentiseconds = 0;
+				let roundedCentiseconds = 0;
+				let hasFrames = false;
+				for (const { url, playCount, fps, centisecondsPerFrame, frameWidth, frameHeight } of phases) {
+					if (!(frameWidth > 0 && frameHeight > 0)) throw new Error("無法讀取動畫影格尺寸");
+					const image = await loadEpisodeAtlas(url);
+					try {
+						if (!context) {
+							// GIF 全程使用同一畫布，取第一張來源原檔的像素寬高各半。
+							const width = Math.max(1, Math.floor(image.width / 2));
+							const height = Math.max(1, Math.floor(image.height / 2));
+							if (width > 65535 || height > 65535) throw new Error("動畫原檔超出 GIF 尺寸上限");
+							context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+							if (!context) throw new Error("無法建立 GIF 畫布");
+						}
+						const { width, height } = context.canvas;
+						const columns = Math.floor(image.width / frameWidth);
+						const rows = Math.floor(image.height / frameHeight);
+						if (!columns || !rows) throw new Error("動畫原檔尺寸無法容納影格");
+
+						const cells = columns * rows;
+						const frames = fps === 0 ? 1 : cells * playCount;
+						// 原始圖集與裁切影格的長寬比可能不同，等比置中並保留透明留白。
+						const scale = Math.min(width / frameWidth, height / frameHeight);
+						const drawWidth = Math.max(1, Math.round(frameWidth * scale));
+						const drawHeight = Math.max(1, Math.round(frameHeight * scale));
+						const left = Math.floor((width - drawWidth) / 2);
+						const top = Math.floor((height - drawHeight) / 2);
+						for (let frame = 0; frame < frames; frame++) {
+							const cell = frame % cells;
+							context.clearRect(0, 0, width, height);
+							context.drawImage(image, (cell % columns) * frameWidth, Math.floor(cell / columns) * frameHeight,
+								frameWidth, frameHeight, left, top, drawWidth, drawHeight);
+							const { data: rgba } = context.getImageData(0, 0, width, height);
+							const format = "rgba4444";
+							const palette = quantize(rgba, 255, { format, oneBitAlpha: true });
+							// 每幀固定用索引 0 表示透明，讓還原背景時清除上一幀。
+							const transparent = palette.findIndex(color => color[3] === 0);
+							if (transparent >= 0) palette.splice(transparent, 1);
+							palette.unshift([0, 0, 0, 0]);
+							const pixels = applyPalette(rgba, palette, format);
+							// 以 10 ms 為單位累計，在圖集或段落切換時沿用同一條時間軸。
+							const nextCentiseconds = Math.round(elapsedCentiseconds + (frame + 1) * centisecondsPerFrame);
+							const delay = 10 * Math.max(1, nextCentiseconds - roundedCentiseconds);
+							gif.writeFrame(pixels, width, height, { palette, delay, repeat: loop ? 0 : -1, transparent: true });
+							roundedCentiseconds = nextCentiseconds;
+							hasFrames = true;
+						}
+						elapsedCentiseconds += frames * centisecondsPerFrame;
+					} finally {
+						image.close();
+					}
+				}
+				if (!hasFrames) throw new Error("動畫沒有可匯出的影格");
+				gif.finish();
+				self.postMessage({ file: new Blob([gif.bytesView()], { type: "image/gif" }) });
+			} catch (error) {
+				self.postMessage({ error: error.message });
+			}
+		};
+	}
+	/**
+	 * @description 以音訊樣本位置安排對白和影片段落，再離線混合成 AAC 的來源音軌。
+	 */
+	async function prepareEpisodeMp4Audio({ segments, bgm }) {
+		const sampleRate = 48000;
+		const decoder = new OfflineAudioContext(2, 1, sampleRate);
+		const decoded = new Map();
+		const clips = [];
+		const timeline = [];
+		let startSample = 0;
+		let musicStarted = false;
+
+		for (const { dialogue, episodeIndex, holdSeconds, ...segment } of segments) {
+			const { fps, phases, loop } = segment;
+			if (!musicStarted && bgm && episodeIndex >= bgm.episodeIndex) {
+				clips.push({ ...bgm, buffer: await readAudio(bgm.url), startSample, loop: true });
+				musicStarted = true;
+			}
+
+			let nextLineSample = startSample;
+			for (const line of dialogue) {
+				if (line.url) {
+					const buffer = await readAudio(line.url);
+					clips.push({ ...line, buffer, startSample: nextLineSample, loop: false });
+					nextLineSample += buffer.length;
+				} else {
+					// 無語音的句子沿用播放器依文字長度計時的規則。
+					nextLineSample += Math.round(line.seconds * sampleRate);
+				}
+			}
+
+			const cycleFrames = fps === 0 ? phases.length : phases.reduce((sum, phase) => sum + phase.frames * phase.playCount, 0);
+			if (!(cycleFrames > 0)) throw new Error("動畫段落沒有可匯出的影格");
+			const animationSeconds = fps === 0
+				? Math.max(holdSeconds ?? 1, cycleFrames / 30)
+				: cycleFrames / fps + (loop ? 0 : (holdSeconds ?? 0));
+			// 即使語音比動畫短也保留完整的一輪。語音較長時，依段落設定重播或停在尾格。
+			const sampleCount = Math.max(Math.ceil(animationSeconds * sampleRate), nextLineSample - startSample);
+			timeline.push({ ...segment, startSample, sampleCount, cycleFrames });
+			startSample += sampleCount;
+		}
+
+		const channels = [];
+		if (clips.length) {
+			const mixer = new OfflineAudioContext(2, startSample, sampleRate);
+			for (const { buffer, volume, startSample, loop } of clips) {
+				const source = mixer.createBufferSource();
+				const gain = mixer.createGain();
+				source.buffer = buffer;
+				source.loop = loop;
+				gain.gain.value = Number.isFinite(volume) ? volume : 1;
+				source.connect(gain).connect(mixer.destination);
+				source.start(startSample / sampleRate);
+			}
+			const mixed = await mixer.startRendering();
+			for (let channel = 0; channel < mixed.numberOfChannels; channel++) {
+				channels.push(mixed.getChannelData(channel).slice());
+			}
+		}
+		return { timeline, sampleRate, channels };
+
+		async function readAudio(url) {
+			if (!decoded.has(url)) {
+				const response = await fetch(url, { cache: "force-cache" });
+				if (!response.ok) throw new Error(`無法讀取動畫音訊（HTTP ${response.status}）`);
+				decoded.set(url, await decoder.decodeAudioData(await response.arrayBuffer()));
+			}
+			return decoded.get(url);
+		}
+	}
+	/**
+	 * @description 依共用時間軸編碼影格與音訊，封裝成 MP4。
+	 */
+	function runMp4Encoder(mediabunny) {
+		const { Output, Mp4OutputFormat, BufferTarget, CanvasSource, AudioSampleSource, AudioSample, QUALITY_HIGH } = mediabunny;
+		self.onmessage = async ({ data: { timeline, sampleRate, channels } }) => {
+			let firstImage;
+			let output;
+			try {
+				firstImage = await loadEpisodeAtlas(timeline[0].phases[0].url);
+				const width = Math.max(1, Math.floor(firstImage.width / 2));
+				const height = Math.max(1, Math.floor(firstImage.height / 2));
+				const canvas = new OffscreenCanvas(width, height);
+				const context = canvas.getContext("2d", { alpha: false });
+				if (!context) throw new Error("無法建立 MP4 畫布");
+
+				const codec = width % 2 === 0 && height % 2 === 0 ? "avc" : "av1";
+				const target = new BufferTarget();
+				output = new Output({ format: new Mp4OutputFormat(), target });
+				const video = new CanvasSource(canvas, { codec, bitrate: QUALITY_HIGH });
+				const audio = channels.length ? new AudioSampleSource({ codec: "aac", bitrate: 160000 }) : null;
+				output.addVideoTrack(video);
+				if (audio) output.addAudioTrack(audio);
+				await output.start();
+				await Promise.all([writeVideo(), writeAudio()]);
+				await output.finalize();
+				self.postMessage({ file: new Blob([target.buffer], { type: "video/mp4" }) });
+
+				async function writeVideo() {
+					for (const segment of timeline) {
+						const { phases, fps, loop, cycleFrames, startSample, sampleCount, frameWidth, frameHeight } = segment;
+						const start = startSample / sampleRate;
+						const end = (startSample + sampleCount) / sampleRate;
+						const frameDuration = fps === 0 ? (end - start) / cycleFrames : 1 / fps;
+						const frames = fps > 0 && loop
+							? Math.max(cycleFrames, Math.ceil((sampleCount - 1) * fps / sampleRate))
+							: cycleFrames;
+						const scale = Math.min(width / frameWidth, height / frameHeight);
+						const drawWidth = Math.max(1, Math.round(frameWidth * scale));
+						const drawHeight = Math.max(1, Math.round(frameHeight * scale));
+						const left = Math.floor((width - drawWidth) / 2);
+						const top = Math.floor((height - drawHeight) / 2);
+						let frame = 0;
+						while (frame < frames) {
+							for (const phase of phases) {
+								const image = firstImage ?? await loadEpisodeAtlas(phase.url);
+								firstImage = null;
+								try {
+									const columns = Math.floor(image.width / frameWidth);
+									const cells = columns * Math.floor(image.height / frameHeight);
+									if (cells !== phase.frames) throw new Error("圖集與播放器的影格數不符");
+									const phaseFrames = fps === 0 ? 1 : cells * phase.playCount;
+									for (let i = 0; i < phaseFrames && frame < frames; i++, frame++) {
+										const cell = i % cells;
+										context.clearRect(0, 0, width, height);
+										context.drawImage(image, (cell % columns) * frameWidth, Math.floor(cell / columns) * frameHeight,
+											frameWidth, frameHeight, left, top, drawWidth, drawHeight);
+										const timestamp = start + frame * frameDuration;
+										const next = frame + 1 === frames ? end : start + (frame + 1) * frameDuration;
+										await video.add(timestamp, next - timestamp);
+									}
+								} finally {
+									image.close();
+								}
+								if (frame === frames) break;
+							}
+						}
+					}
+					video.close();
+				}
+
+				async function writeAudio() {
+					if (!audio) return;
+					const blockLength = 4096;
+					for (let start = 0; start < channels[0].length; start += blockLength) {
+						const length = Math.min(blockLength, channels[0].length - start);
+						const data = new Float32Array(length * channels.length);
+						for (const [channel, samples] of channels.entries()) {
+							data.set(samples.subarray(start, start + length), channel * length);
+						}
+						const sample = new AudioSample({
+							data, format: "f32-planar", numberOfChannels: channels.length, sampleRate, timestamp: start / sampleRate
+						});
+						try {
+							await audio.add(sample);
+						} finally {
+							sample.close();
+						}
+					}
+					audio.close();
+				}
+			} catch (error) {
+				// 保留原始編碼錯誤供播放器顯示。
+				self.postMessage({ error: error.message });
+			} finally {
+				firstImage?.close();
+			}
+		};
 	}
 	/**
 	 * @description 點擊Skip略過寢室
@@ -10981,42 +11584,73 @@ function onLoveScenes() {
 				// 觸控的離開
 				const touchEndEvent = new Event('touchend', {bubbles: true, cancelable: true});
 				skipBtn.dispatchEvent(touchEndEvent);
-				GM_setValue("LoveScenesSkip", Date.now());
+				gameStorage.setValue("LoveScenesSkip", Date.now());
 				clearInterval(skipTimer);
 			}
 		}, 500);
 	}
 	/**
-	 * @description 快速撥放寢室,未完成
+	 * @description 縮短 AUTO 對話等待時間，讓原生防連點鎖先解除。
 	 */
 	function hijackAutoPlayTimer() {
-		//等待AnimPlayer
-		const hookTimer = setInterval(/*等待寢室動畫播放器就緒，再調整轉場計時器並隱藏遮罩*/ () => {
-			if (window.AnimPlayer && window.AnimPlayer.prototype && window.AnimPlayer.prototype.setAutoTransitionTimer) {
-				clearInterval(hookTimer);
-				const originalMethodSetAutoTransitionTimer = window.AnimPlayer.prototype.setAutoTransitionTimer;
-				//以 10 毫秒延遲呼叫動畫播放器原有的轉場計時方法。
-				window.AnimPlayer.prototype.setAutoTransitionTimer = function(delay) {
-					return originalMethodSetAutoTransitionTimer.call(this, 10);//預設250
-				};
-				const shield = document.getElementById('shield');
-				if (shield) {shield.style.display = 'none'; }
+		//原生在每次推進後鎖 300 毫秒，額外留 50 毫秒給動畫幀排程。
+		const fastAutoDelayMs = 350;
+		//播放器會改寫 interval 的排程，改用單次檢查，安裝好就停止等待。
+		setTimeout(function installAutoPlayTimer() {
+			const playerPrototype = window.AnimPlayer?.prototype;
+			const originalSetAutoTransitionTimer = playerPrototype?.setAutoTransitionTimer;
+			if (typeof originalSetAutoTransitionTimer !== "function") {
+				setTimeout(installAutoPlayTimer, 100);
+				return;
 			}
+
+			//由原生方法取消舊計時器、確認 AUTO 狀態，並回傳計時器供語音播放器取消。
+			playerPrototype.setAutoTransitionTimer = function () {
+				return originalSetAutoTransitionTimer.call(this, fastAutoDelayMs);
+			};
+			const shield = document.getElementById("shield");
+			if (shield) shield.style.display = "none";
 		}, 100);
 	}
 	/**
-	 * @description 自動打開AUTO開關
+	 * @description 等播放器及 AUTO 回呼就緒，再透過原生事件啟用 AUTO。
 	 */
 	function forceEnableAutoMode() {
-		const autoTimer = setInterval(/*等候自動播放開關並開啟它，再停止輪詢*/ () => {
-			const autoCheckbox = document.getElementById('toggle-auto');
-			if (autoCheckbox) {
-				if (!autoCheckbox.checked) {
-					autoCheckbox.click();
-				}
-				clearInterval(autoTimer);
+		const gameWindow = window.parent;
+		if (gameWindow === window) return;
+
+		setTimeout(function enableAutoWhenReady() {
+			let player;
+			try {
+				//父頁會持有目前場景的 AnimPlayer，在 start() 後才接通 AUTO 事件。
+				player = gameWindow.cc?.director?.getRunningScene?.()?.ap;
+			} catch (error) {
+				if (error?.name === "SecurityError") return;
+				throw error;
 			}
-		}, 500);
+
+			const sequencer = player?.talkSequencer;
+			const hasAutoListener = sequencer && player.eventListeners?.autoModeChanged?.some(listener =>
+				listener.ctx === sequencer && typeof listener.callback === "function");
+			const autoControl = hasAutoListener ? player.$("#toggle-auto") : null;
+			const autoCheckbox = autoControl?.[0];
+			const playerJQuery = autoControl?.constructor;
+			//播放器與網頁入口使用不同的 jQuery，由播放器自己的實例確認 change 已綁定。
+			const hasChangeListener = autoCheckbox && (typeof playerJQuery?._data !== "function" ||
+				playerJQuery._data(autoCheckbox, "events")?.change?.length > 0);
+			if (!hasChangeListener || autoCheckbox.disabled || autoCheckbox !== document.getElementById("toggle-auto")) {
+				setTimeout(enableAutoWhenReady, 100);
+				return;
+			}
+
+			//直接設定勾選並送出原生 change，畫面先被勾選時也能更新播放器狀態。
+			autoCheckbox.checked = true;
+			if (player.isAuto !== true) autoCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+			if (player.isAuto !== true) {
+				autoCheckbox.checked = false;
+				setTimeout(enableAutoWhenReady, 100);
+			}
+		}, 100);
 	}
 }
 //})();
