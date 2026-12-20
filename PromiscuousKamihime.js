@@ -81,18 +81,21 @@
 
 const DEFAULT_RAID_HELP_LEVEL = 55;
 const DEFAULT_DAILY_QUEST_LEVEL_MAX = 111;
-// /a_quests 的屬性代碼對應 /a_battles 的敵方屬性名稱
+//未標版本的舊清單可能含手動補列或被排除的關卡,首次開啟時重新向遊戲取得
+const RAID_CATALOG_VERSION = 1;
+const RAID_ELEMENT_NAMES = { 0: "火",1: "水",2: "風",3: "雷",4: "闇",5: "光",6: "無",8: "幻" };
+///a_quests 的屬性代碼對應 /a_battles 的敵方屬性名稱
 const RAID_ELEMENTS = new Map([
 	["flame",0],["water",1],["wind",2],["thunder",3],["darkness",4],["light",5],["nonelemental",6],["phantom",8]
 ]);
 const GAME_TOP_PATH = "/front/cocos2d-proj/components-pc/top/app.html";
 const GAME_APP_PATH = "/front/cocos2d-proj/components-pc/game/app.html";
-const DMM_GAME_FRAME_ORIGINS = ["https://osapi.dmm.com","https://osapi.games.dmm.com"];
 const GAME_FRAME_URLS = new Set([
 	"https://gnkh-api-r.prod.nkh.dmmgames.com/front/nutaku_main_pc.html",
 	"https://d2bqgmeis0s2xb.cloudfront.net/",
 	"https://du5e2cube3h3c.cloudfront.net/",
-	...DMM_GAME_FRAME_ORIGINS.map(origin => `${origin}/gadgets/ifr`),
+    "https://osapi.dmm.com/gadgets/ifr",
+    "https://osapi.games.dmm.com/gadgets/ifr",
 	"https://osapi.johren.net/gadgets/ifr"
 ]);
 const GAME_FRAME_ORIGINS = new Set(Array.from(GAME_FRAME_URLS,url => new URL(url).origin));
@@ -114,7 +117,8 @@ const GAME_PORTAL_PLATFORMS = new Map([
 ]);
 const GAME_PLATFORM_BY_ORIGIN = new Map([
 	...GAME_PORTAL_PLATFORMS,
-	...DMM_GAME_FRAME_ORIGINS.map(origin => [origin,"dmm"]),
+    ["https://osapi.dmm.com", "dmm"],
+    ["https://osapi.games.dmm.com", "dmm"],
 	["https://r.kamihimeproject.net","dmm"],
 	["https://g.kamihimeproject.net","dmm"],
 	["https://d2bqgmeis0s2xb.cloudfront.net","ero-labs"],
@@ -126,6 +130,244 @@ const GAME_PLATFORM_BY_ORIGIN = new Map([
 ]);
 const GAME_FRAME_MESSAGE_CHANNEL = "promiscuous-kamihime";
 const gameStorage = createGameStorage();
+//控制面板與遊戲框架共用的延遲欄位,時間一律以毫秒儲存,寫入使用秒的欄位時才換算
+//key 是固定的遊戲欄位路徑,未指定 ms 的項目留空沿用遊戲設定,referenceMs 是本機遊戲備份的原值,只用於顯示
+//ms 是還原全部預設會填入的值,含 0 的欄位也必填,標籤顯示預設值,與遊戲原值不同時並列兩者
+//seconds 為 true 才在寫入遊戲時把毫秒除以 1000
+//一般欄位從 kh 尋找,Raid 欄位從功績指令原型尋找,hook 為 true 的欄位由攔截函式在執行時讀取
+//下列標記說明勾選略過共用動畫等待後的效果,依 Game/components-pc/game/build/js/min.js 的呼叫方式判定
+//(略過)送進 khutil.getPromiseToDelayAnimation 的等待時間改為 0,動畫和結束事件仍照常執行
+//(保留)由 Cocos 動作、Q.delay 或其他計時器控制,仍使用設定值
+//(部分略過)同一欄位同時控制動畫和共用等待,只有後者改為 0
+const ANIMATION_DELAY_GROUPS = [
+	{ title: "基本",note: "強化與突破填 0 時,開始前仍會等待 1 毫秒。",fields: [
+		//(略過)完整進場流程會用三次,分別在敵方開始進場前、我方開始進場前,以及兩隊都開始進場後
+		{ label: "進場等待",key: "BattleWorld.prototype.ENTER_BATTLE_ANIMATION_DELAY",ms: 100,referenceMs: 600 },
+		//(保留)召喚幻獸時我方角色先淡出,召喚演出後再淡入,兩段各用這個時間
+		{ label: "幻獸淡入淡出",key: "Summon.prototype.FADE_SPEED",ms: 100,referenceMs: 300,seconds: true },
+		//(保留)我方角色沒有專屬出場動畫(APPEAR)時,使用這個時間移動到戰鬥位置
+		{ label: "我方進場",key: "Character.prototype.ENTER_BATTLE_ANIMATION_SPEED",ms: 100,referenceMs: 300,seconds: true },
+		//(保留)敵人沒有 APPEAR 時的移入時間,敵我雙方每名角色開始進場後另有 100 ms 共用等待,勾選會略過這段等待
+		{ label: "敵方進場",key: "Enemy.prototype.ENTER_BATTLE_ANIMATION_SPEED",ms: 100,referenceMs: 300,seconds: true },
+		//(保留)我方面板的 HP、Burst、護盾條與數字從舊值變到新值的動畫時間
+		{ label: "我方狀態條",key: "CHARACTER_PANEL_BAR_ANIMATION_DURATION",ms: 100,referenceMs: 100,seconds: true },
+		//(部分略過)敵方 HP 與模式槽等條形動畫照常播放,SetEnemyModeGauge 一般更新後另等相同時間,只有這段等待會略過
+		{ label: "敵方狀態條",key: "ENEMY_STATUS_BAR_ANIMATION_DURATION",ms: 80,referenceMs: 80,seconds: true },
+		//(保留)戰鬥單位陣亡時,角色從畫面淡出所需的時間
+		{ label: "陣亡淡出",key: "AVATAR_DIE_FADEOUT_DELAY_TIME",ms: 100,referenceMs: 500,seconds: true },
+		//(略過)關卡進度畫面淡入後,等這段時間才繼續播放暫停中的進度動畫
+		{ label: "進度條等待",key: "StageProgress.prototype.ANIMATION_START_DELAY",ms: 100,referenceMs: 200,seconds: true },
+		//(保留)切換關卡時,進度畫面從透明到完全顯示的時間
+		{ label: "進度條淡入",key: "StageProgress.prototype.FADE_IN_SPEED",ms: 100,referenceMs: 500,seconds: true },
+		//(保留)進度動畫結束後,進度畫面與背景遮罩一起淡出的時間
+		{ label: "進度條淡出",key: "StageProgress.prototype.FADE_OUT_SPEED",ms: 100,referenceMs: 500,seconds: true },
+		//(保留)強化的開始等待與播放耗時估算,遊戲以 Q.delay 等待,300 毫秒是 enh_start 前的原始等待
+		{ label: "強化動畫",key: "enhanceDelayMs",ms: 50,referenceMs: 300,hook: true },
+		//(保留)突破的開始等待與播放耗時估算,300 毫秒是 evo_start 前的原始等待,不含遊戲另加的時間
+		{ label: "突破動畫",key: "evolveDelayMs",ms: 50,referenceMs: 300,hook: true },
+		//(略過)呼叫共用等待時,只有省略時間或傳入 undefined 才使用此值,明確傳入的 0 或其他毫秒數會優先採用
+		{ label: "預設等待",key: "defaultDelayMs",ms: 1000,referenceMs: 1000,hook: true }
+	] },
+	//前三項的 Q.delay 只控制提示播出後的流程等待,提示動畫本身的長度由遊戲資源決定
+	{ title: "回合與動作",fields: [
+		//(保留)播放玩家回合提示後,以 Q.delay 延後下一步,原值 0 仍會顯示提示
+		{ label: "玩家提示",key: "Turn.prototype.PLAYER_ANIMATION_TIMER",referenceMs: 0 },
+		//(保留)顯示目前回合編號後,遊戲等待多久才繼續處理戰鬥流程
+		{ label: "回合數提示",key: "Turn.prototype.TURN_ANIMATION_TIMER",referenceMs: 300 },
+		//(保留)播放敵方回合提示後,到繼續執行敵方行動前的等待時間
+		{ label: "敵方回合",key: "Turn.prototype.ENEMY_ANIMATION_TIMER",referenceMs: 300 },
+		//(保留)內建自動戰鬥在關卡結束後,延後模擬點擊 NEXT 按鈕的時間
+		{ label: "自動下一關",key: "AutoScenario.Next.prototype.MOVE_TO_NEXT_STAGE_DELAY_MS",referenceMs: 500 },
+		//(保留)換位時先從原位置淡出,調整隊列後再從新位置淡入,兩段各用這個時間
+		{ label: "換位淡入淡出",key: "BattleCommand.MoveAvatar.prototype.FADE_SPEED",referenceMs: 200,seconds: true },
+		//(保留)復活角色與重新排位後需再次顯示的隊員各自淡入的時間,復活特效的間隔另設
+		{ label: "復活淡入",key: "BattleCommand.Revive.prototype.FADE_SPEED",referenceMs: 200,seconds: true },
+		//(保留)掩護者跳到指定位置的動作時間,遊戲在 jumpTo 完成後繼續
+		{ label: "掩護跳位",key: "BattleUnit.prototype.COVER_ANIMATION_SPEED",referenceMs: 100,seconds: true },
+		//(保留)戰鬥訊息視窗 ResultWindow 顯示技能名稱與效果後,最多停留多久才自動隱藏
+		{ label: "訊息停留",key: "ResultWindow.prototype.MAX_SHOW_MESSAGE_TIME",referenceMs: 2000 },
+		//(保留)劇情播放結束後,由劇情播放器的 startTimer 計時,到期自動離開劇情
+		{ label: "劇情結尾轉場",key: "scenario.Scene.prototype.AUTO_TRANSITION_WAIT_TIME",referenceMs: 1000 }
+	] },
+	//治療、復活及狀態特效共用 _playVisualEffects,只有依序播放且間隔大於 0 才呼叫共用等待
+	//標記為 SIMULTANEOUS 的特效會同時開始,略過間隔也不會代替特效結束回呼
+	{ title: "戰鬥演出",fields: [
+		//(略過)戰鬥開始時,播放 START 特效前的等待,特效本身仍會播放
+		{ label: "START 等待",key: "StartAnimation.prototype.ANIMATION_START_DELAY",referenceMs: 100,seconds: true },
+		//(略過)播放 Boss 登場特效前的等待,與敵人移入戰鬥位置的動作時間分開
+		{ label: "Boss 登場",key: "BossAnimation.prototype.ANIMATION_START_DELAY",referenceMs: 100,seconds: true },
+		//(略過)角色開始擺出勝利姿勢後、勝利畫面清理後各等待一次,需要點擊確認時仍須完成操作
+		{ label: "勝利演出",key: "BattleCommand.Win.prototype.WIN_COMMAND_DELAY",referenceMs: 500 },
+		//(略過)更新敵方充能珠數或上限後,到顯示戰鬥訊息前的等待,數量與上限都沒變時直接顯示
+		{ label: "敵方充能珠",key: "BattleCommand.SetEnemyChargeTurn.prototype.CHARGE_TURN_COMMAND_DELAY",referenceMs: 500 },
+		//(略過)依序播放治療特效時,前一個特效開始後到下一個特效開始前的間隔
+		{ label: "治療特效",key: "BattleCommand.Heal.prototype.VISUAL_EFFECT_SEQUENCE_SPEED",referenceMs: 200 },
+		//(略過)依序播放復活特效時的啟動間隔,角色本身仍按復活淡入顯示
+		{ label: "復活特效",key: "BattleCommand.Revive.prototype.VISUAL_EFFECT_SEQUENCE_SPEED",referenceMs: 200 },
+		//(略過)依序播放新增狀態的特效時,兩次啟動之間的間隔,狀態持續回合數不變
+		{ label: "套用狀態",key: "BattleCommand.ApplyStatus.prototype.APPLY_SPEED",referenceMs: 300 },
+		//(略過)依序播放解除狀態的特效時的啟動間隔,沒有對應動畫時,遊戲會直接移除狀態
+		{ label: "移除狀態",key: "BattleCommand.RemoveStatus.prototype.REMOVE_SPEED",referenceMs: 300 }
+	] },
+	//進入 Raid 後才由 battleRaidPointsDelay() 取得原型,指令等待與畫面顯示並行計時
+	//畫面依序淡入、停留、淡出,調整指令等待不會改變這三段的長度
+	{ title: "Raid 功績",raid: true,fields: [
+		//(略過)功績指令交回控制權前的等待,腳本預設 0,下一個指令可在功績提示仍顯示時開始
+		{ label: "指令等待",key: "COMMAND_DURATION",ms: 0,referenceMs: 1000 },
+		//(保留)功績圖示與數字淡入完成後,透過 Q.delay 等待到開始淡出的時間
+		{ label: "功績停留",key: "VISIBLE_DURATION",ms: 100,referenceMs: 1000 },
+		//(保留)功績圖示與加分數字一起從透明變成可見的時間
+		{ label: "功績淡入",key: "FADE_IN_SPEED",ms: 100,referenceMs: 100,seconds: true },
+		//(保留)停留結束後,功績圖示與數字一同淡出的時間,完成後才移除節點
+		{ label: "功績淡出",key: "FADE_OUT_SPEED",ms: 100,referenceMs: 1000,seconds: true }
+	] }
+];
+/**
+ * @description 表單送出與讀取儲存值時共用的檢查,範圍上限採有號 32 位元計時器的最大毫秒數
+ * @param {number} value - 0 是有效設定,空白數字欄位讀出的 NaN、負數及小數都不採用
+ * @returns {boolean} 是否可作為延遲毫秒數
+ */
+function isAnimationDelayMs(value) {
+	return Number.isInteger(value) && value >= 0 && value <= 2147483647;
+}
+/**
+ * @description 依欄位表逐項取值,忽略舊設定中的多餘鍵,單一欄位損壞不影響其他欄位
+ * @param {Object|null} [saved] - 省略時讀取目前平台的紀錄,傳入新值可即時更新,傳 null 則產生預設草稿
+ * @returns {Object} 必填欄位缺值時使用 ms,進階欄位缺值時保留 undefined,讓遊戲沿用或還原原值
+ */
+function readAnimationDelays(saved = gameStorage.getValue("animationDelays")) {
+	const delays = {};
+	for (const { fields } of ANIMATION_DELAY_GROUPS) {
+		for (const { key,ms } of fields) {
+			const value = saved?.[key];
+			delays[key] = isAnimationDelayMs(value) ? value : ms;
+		}
+	}
+	return delays;
+}
+
+//開場模式由外框設定、遊戲頁套用。-1 保留進場時的狀態，0 關閉遊戲內建 AUTO，兩者不可混用。
+const BATTLE_AUTO_STATES = new Map([[-1,"維持原狀"],[0,"手動／自訂"],[1,"綠自動（普攻）"],[2,"紅自動（含技能）"]]);
+//state 沿用原有開場預設，省略代表不切換。preferCustom 只在「自動攻擊」開啟時優先使用腳本戰法。
+const BATTLE_AUTO_MODE_GROUPS = [
+	{ title: "一般",rows: [
+		{ key: "main",label: "主線",state: 1 },
+		{ key: "free",label: "自由關卡" },
+		{ key: "daily",label: "每日關卡",state: 1 },
+		{ key: "accessory",label: "飾品關卡",state: 2 },
+		{ key: "solo",label: "單人（含神想真化）",preferCustom: true },
+		{ key: "weapon_break",label: "兵仗" },
+		{ key: "epic",label: "史詩關卡" },
+		{ key: "guerrilla",label: "游擊關卡" },
+		{ key: "mission",label: "任務關卡" },
+		{ key: "rescue_release",label: "救援解放" }
+	]},
+	{ title: "Raid",raid: true,rows: [
+		{ key: "eventRaidLow",label: "活動 Raid · Lv.109 以下",state: 1 },
+		{ key: "eventRaidHigh",label: "活動 Raid · Lv.110 以上",state: 2 }
+	]},
+	{ title: "公會",rows: [
+		{ key: "seraphLow",label: "煉獄主戰 · Lv.249 以下",state: 1 },
+		{ key: "seraphHigh",label: "煉獄主戰 · Lv.250 以上",state: 2,preferCustom: true },
+		{ key: "seraphUnknown",label: "煉獄主戰 · 等級未知" },
+		{ key: "event_union_throne_raid",label: "煉獄十字架",state: 1 },
+		{ key: "event_union_demon_raid",label: "公會戰 · Demon" },
+		{ key: "event_union_lilim_raid",label: "公會戰 · Lilim" },
+		{ key: "union_summit_event_raid",label: "公會戰 · Summit" }
+	]},
+	{ title: "活動",rows: [
+		{ key: "event",label: "降臨戰" },
+		{ key: "event_conex",label: "劇情活動" },
+		{ key: "event_main",label: "活動主線" },
+		{ key: "event_story_battle",label: "活動劇情戰鬥" },
+		{ key: "event_solo_challenge",label: "活動單人挑戰" },
+		{ key: "event_limited_quest",label: "期間限定關卡" },
+		{ key: "scoreattack",label: "戰技競技會" },
+		{ key: "tower_event",label: "塔活動" },
+		{ key: "reprint_heroic",label: "復刻 Heroic" },
+		{ key: "assault_stone_event",label: "襲擊石活動" }
+	]},
+	{ title: "其他",rows: [
+		{ key: "orc_quest",label: "獸人戰" },
+		{ key: "king_orc_quest",label: "獸人王" },
+		{ key: "common_orc_quest",label: "常設獸人戰" },
+		{ key: "common_king_orc_quest",label: "常設獸人王" },
+		{ key: "extreme_quest",label: "Extreme" },
+		{ key: "carnaval_quest",label: "Carnaval" },
+		{ key: "sparta_camp_quest",label: "斯巴達訓練營" },
+		{ key: "other",label: "其他未分類戰鬥" }
+	]}
+];
+const BATTLE_AUTO_ROWS = new Map(BATTLE_AUTO_MODE_GROUPS.flatMap(group => group.rows.map(row => [row.key,row])));
+
+/** @description 一般 Raid 共用 PUBLIC 的屬性與等級組合。資料不完整時沿用等級區間，不把缺值當成火屬性。 */
+function getRaidAutoModeRow(element,level) {
+	const pair = getRaidPair(element,level);
+	const legacyKey = level < 90 ? "raidLow" : level < 160 ? "raidMid" : "raidHigh";
+	return {
+		key: pair ? "raid:" + raidElementLevelKey(pair) : legacyKey,legacyKey,
+		state: level < 90 ? 1 : 2,preferCustom: level >= 160
+	};
+}
+
+/** @description 只用舊版開場清單快取轉換已儲存的選項。開戰時不查清單，也不依關卡編號判斷。 */
+function migrateRaidAutoModes() {
+	const saved = gameStorage.getValue("battleAutoModes");
+	if (!saved || !Object.keys(saved).some(key => /^raid:\d+$/.test(key))) return;
+	const snapshot = gameStorage.getValue("battleAutoRaidCatalog");
+	if (snapshot?.version !== RAID_CATALOG_VERSION || !Array.isArray(snapshot.quests)) return;
+	let modes;
+	const choices = new Map();
+	for (const quest of snapshot.quests) {
+		if (quest?.id == null) continue;
+		const oldKey = "raid:" + quest.id;
+		if (!Object.hasOwn(saved,oldKey)) continue;
+		const { key,legacyKey } = getRaidAutoModeRow(quest.element,quest.level);
+		if (key === legacyKey) continue;
+		modes ??= { ...saved };
+		delete modes[oldKey];
+		//已有新設定時優先保留。多筆舊設定合併後若互相衝突，就沿用該等級的預設。
+		if (Object.hasOwn(saved,key)) continue;
+		const value = saved[oldKey];
+		choices.set(key,choices.has(key) && choices.get(key) !== value ? undefined : value);
+	}
+	if (!modes) return;//快取缺少對應時保留原值，不在每次載入時重寫設定
+	for (const [key,value] of choices) {
+		if (value === null || BATTLE_AUTO_STATES.has(value)) modes[key] = value;
+	}
+	gameStorage.setValue("battleAutoModes",modes);
+}
+
+/** @description 一般 Raid 共用屬性與等級設定，活動 Raid 與煉獄保留各自的等級區間。 */
+function getBattleAutoModeRow(questType,enemyLevel,unionLevel,raidElement) {
+	let key = questType;
+	switch (questType) {
+		case "raid":
+			return getRaidAutoModeRow(raidElement,enemyLevel);
+		case "event_raid":
+		case "raid_event":
+			key = enemyLevel < 110 ? "eventRaidLow" : "eventRaidHigh";
+			break;
+		case "event_union_seraph_raid":
+			//煉獄使用加入公會戰時取得的等級，未取得時獨立設定，避免當成低等關卡。
+			key = unionLevel > 0 ? (unionLevel < 250 ? "seraphLow" : "seraphHigh") : "seraphUnknown";
+			break;
+		case "epic_battle": key = "epic"; break;
+		case "score_attack_event": key = "scoreattack"; break;
+		case "quest_story_event": key = "event_conex"; break;
+		case "rush_event": key = "orc_quest"; break;
+	}
+	return BATTLE_AUTO_ROWS.get(key) ?? BATTLE_AUTO_ROWS.get("other");
+}
+
+/** @description 只接受已知模式。null 代表沿用會依「自動攻擊」切換的預設，明確指定的 0 仍要保留。 */
+function readBattleAutoMode(row,saved) {
+	const value = saved?.[row.key];
+	if (BATTLE_AUTO_STATES.has(value)) return value;
+	if (value === null && row.preferCustom) return null;
+	if (row.legacyKey && BATTLE_AUTO_STATES.has(saved?.[row.legacyKey])) return saved[row.legacyKey];
+	return row.preferCustom ? null : row.state ?? -1;
+}
 
 //都跑在Tampermonkey上了,應該不需要再次IIFE吧
 //(function() {
@@ -136,21 +378,21 @@ onDocumentEnd();
 function createGameStorage() {
 	const ancestors = Array.from(window.location.ancestorOrigins ?? []).reverse();
 	if (!ancestors.length && window.parent !== window) {
-		// 無 ancestorOrigins 時,從可讀取的最外層同源頁取得父框架來源
+		//無 ancestorOrigins 時,從可讀取的最外層同源頁取得父框架來源
 		let frame = window;
 		try {
 			while (frame.parent !== frame && frame.parent.location.origin === window.location.origin) {
 				frame = frame.parent;
 			}
 		} catch {
-			// 遇到跨來源父框架,使用目前頁面的 referrer
+			//遇到跨來源父框架,使用目前頁面的 referrer
 		}
 		if (frame.document.referrer) ancestors.push(new URL(frame.document.referrer).origin);
 	}
 	const origins = [...ancestors,window.location.origin];
 	const platform = origins.map(origin => GAME_PLATFORM_BY_ORIGIN.get(origin)).find(Boolean) ?? window.location.origin;
 	const prefix = `platform:${platform}:`;
-	// 舊機器人、連線狀態與 Firebase 救援端點無法辨識原屬平台,直接從各平台的預設值開始
+	//舊機器人、連線狀態與 Firebase 救援端點無法辨識原屬平台,直接從各平台的預設值開始
 	const platformOnlyValues = new Set(["autonomousRobot","hideConnectingScreen","firebaseDbUrl"]);
 	return {
 		getValue(key,defaultValue) {
@@ -173,30 +415,39 @@ function getRaidElement(value) {
 	const name = String(value ?? "").trim().toLowerCase();
 	return RAID_ELEMENTS.get(name) ?? (/^\d+$/.test(name) ? Number(name) : undefined);
 }
-/** @description 勾選框與搜尋用相同的組合鍵,儲存時保留獨立的屬性與等級欄位 */
+/** @description 將清單及戰鬥資料轉成相同的敵方屬性與等級，排除無效資料和 Lv.0 的非戰鬥條目。 */
+function getRaidPair(element,level) {
+	element = getRaidElement(element);
+	level = Number(level);
+	if (!Number.isSafeInteger(element) || element < 0 || !Number.isSafeInteger(level) || level <= 0) return null;
+	return {element,level};
+}
+/** @description PUBLIC、MY RAID 與開場設定共用同一種組合鍵，三者的選擇各自儲存。 */
 function raidElementLevelKey({element,level}) {
 	return `${element}:${level}`;
 }
-/** @description 補齊雷、光 Lv.200，遊戲清單有相同屬性與等級時採用遊戲提供的名稱 */
+/** @description 僅依遊戲回傳的屬性與等級去重、排序，選單及快取不保留關卡編號。 */
 function buildRaidOptions(quests) {
-	if (!quests?.length) return null;
-	const extraQuests = [
-		{element: 3,level: 200,title: "雷 Lv.200"},
-		{element: 5,level: 200,title: "光 Lv.200"}
-	];
+	if (!Array.isArray(quests)) return null;
 	const options = new Map();
-	for (const {element,level,title} of [...extraQuests,...quests]) {
-		const option = {element,level,title};
-		options.set(raidElementLevelKey(option),option);
+	for (const quest of quests) {
+		const pair = getRaidPair(quest?.element,quest?.level);
+		if (!pair) continue;
+		options.set(raidElementLevelKey(pair),{...pair,title: quest.title || ""});
 	}
+	if (!options.size) return null;
 	return [...options.values()].sort((a,b) => a.element - b.element || a.level - b.level);
 }
-/** @description 只在首次取得有效清單時，將舊的嚴格等級上下限轉成勾選項目 */
+/** @description 僅重用依遊戲清單建立的快取,保留各模式獨立儲存的勾選 */
+function readRaidCatalog(snapshot) {
+	return snapshot?.version === RAID_CATALOG_VERSION ? buildRaidOptions(snapshot.quests) : null;
+}
+/** @description 只在首次取得有效清單時,將舊的嚴格等級上下限轉成勾選項目 */
 function initialRaidSelection(catalog,minLevel,maxLevel) {
 	return catalog.filter(quest => quest.level > minLevel && quest.level < maxLevel)
 		.map(({element,level}) => ({element,level}));
 }
-/** @description 自開 Raid 沿用 MY RAID 自己的舊範圍，已清空的勾選也視為有效設定 */
+/** @description 自開 Raid 沿用 MY RAID 自己的舊範圍,已清空的勾選也視為有效設定 */
 function readMyRaidSelection(catalog) {
 	const selection = gameStorage.getValue("myRaidElementLevels");
 	if (Array.isArray(selection)) return selection;
@@ -207,7 +458,7 @@ function readMyRaidSelection(catalog) {
 	gameStorage.setValue("myRaidElementLevels",initial);
 	return initial;
 }
-/** @description 先以舊快取還原勾選,缺少對應時等候遊戲清單補齊。空陣列表示玩家已清空 */
+/** @description 先以舊快取還原勾選,缺少對應時等候遊戲清單補齊,空陣列表示玩家已清空 */
 function readPublicRaidSelection(freshQuests) {
 	const selection = gameStorage.getValue("publicRaidElementLevels");
 	if (Array.isArray(selection)) return selection;
@@ -271,7 +522,7 @@ function createGameFrameSender() {
 			try {
 				parentOrigin = new URL(document.referrer).origin;
 			} catch {
-				// 找不到父框架來源時,不傳送控制台訊息
+				//找不到父框架來源時,不傳送控制台訊息
 			}
 		}
 	}
@@ -490,6 +741,7 @@ function onGameTop() {
  * @description 遊戲框架頁面邏輯,包含建立 UI 面板與接收外部訊號
  */
 function onGameFrame() {
+	migrateRaidAutoModes();
 	/** @type {HTMLElement[]} 要鎖定的任務動作按鈕 */
 	let _actionButtonsToLock = [];
 	/** @type {HTMLInputElement|null} 場景顯示文字框 */
@@ -515,7 +767,7 @@ function onGameFrame() {
 	/** @type {HTMLSelectElement|null} 機器人選單 */
 	let _autonomousRobotSelect = null;
 
-	init();// 程式進入點
+	init();//程式進入點
 	/**
 	 * @description 執行遊戲框架的初始化步驟
 	 */
@@ -905,14 +1157,17 @@ function onGameFrame() {
 			//將所選動畫倍率存成數值
 			animationSpeedSelect.onchange = function() {gameStorage.setValue("animationSpeedFactor",parseFloat(this.value));};
 			speedArea.appendChild(animationSpeedLabel);
-			//取消動畫延遲勾選框,會導致技能卡住,待測試參數
-			const animationDelayCheckbox = document.createElement("input");
-			animationDelayCheckbox.type = "checkbox";
-			animationDelayCheckbox.checked = gameStorage.getValue("skipAnimationDelay",false);
-			const animaDelayLabel = createToggleSwitch(animationDelayCheckbox,"取消進場延遲",function() {
-				gameStorage.setValue("skipAnimationDelay",this.checked);
-			});
-			speedArea.appendChild(animaDelayLabel);
+			/** @description 在指定區塊加入全寬按鍵,交由各視窗設定按鍵文字與開啟事件 */
+			function addPanelDialogButton(area) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.setAttribute("style",baseBtnStyle + "width:100%;margin-top:4px;");
+				applyButtonHoverEffect(button);
+				area.appendChild(button);
+				return button;
+			}
+			//與引擎速度及戰鬥動畫倍率分開,這個視窗只設定各段演出的時間與共用等待開關
+			buildAnimationDelayDialog(addPanelDialogButton(speedArea));
 
 			mainPanel.appendChild(speedArea);
 			//遊戲快捷區
@@ -1105,14 +1360,14 @@ function onGameFrame() {
 			advToggleBtn.innerHTML = '⚙️';
 			advToggleBtn.setAttribute("style","position:absolute; top:2px; left:110px; background:none; border:none; cursor:pointer; font-size:20px; color:rgba(255,200,0,0.8); transition:transform 0.3s ease; z-index:10; outline:none; padding:0; line-height:1;");
 			advToggleBtn.title = "進階設定";
-			// 切換進階面板顯示狀態
+			//切換進階面板顯示狀態
 
 			//切換進階設定與自動化面板的顯示狀態,並更新按鈕顏色
 			advToggleBtn.onclick = function() {
 				if (advPanel.style.display === "none") {
 					advPanel.style.display = "flex";
 					robotPanel.style.display = "flex";
-					this.style.color = "#FFC800"; // 開啟時保持高亮
+					this.style.color = "#FFC800"; //開啟時保持高亮
 				} else {
 					advPanel.style.display = "none";
 					robotPanel.style.display = "none";
@@ -1193,7 +1448,7 @@ function onGameFrame() {
 				gameStorage.setValue("isAutoEmoteEnabled",this.checked);
 			});
 			advContentArea.appendChild(autoStampLabel);
-			//顯示 Raid 戰況
+			//顯示Raid參與人員
 			const raidOverviewCheckbox = document.createElement("input");
 			raidOverviewCheckbox.type = "checkbox";
 			raidOverviewCheckbox.checked = gameStorage.getValue("isRankingEnabled",false);
@@ -1278,14 +1533,8 @@ function onGameFrame() {
 				gameStorage.setValue("isAutoSummonEnabled",this.checked);
 			});
 			advContentArea.appendChild(_autoSummonLabel);
-			//戰鬥開場自動調整自動戰鬥模式(紅自動,綠自動)
-			const autoBattleModeCheckbox = document.createElement("input");
-			autoBattleModeCheckbox.type = "checkbox";
-			autoBattleModeCheckbox.checked = gameStorage.getValue("isAutoBattleModeEnabled",false);
-			const autoBattleModeLabel = createToggleSwitch(autoBattleModeCheckbox,"自訂紅綠自動",function() {
-				gameStorage.setValue("isAutoBattleModeEnabled",this.checked);
-			});
-			advContentArea.appendChild(autoBattleModeLabel);
+			//各關卡的開場 AUTO 狀態及總開關
+			buildBattleAutoModeDialog(addPanelDialogButton(advContentArea));
 			//自動戰鬥時閒置重整,防技能卡死
 			const autoReloadCheckbox = document.createElement("input");
 			autoReloadCheckbox.type = "checkbox";
@@ -1384,21 +1633,12 @@ function onGameFrame() {
 			};
 			dailyLevelMaxLabel.appendChild(dailyLevelMaxInput);
 			robotDailyArea.appendChild(dailyLevelMaxLabel);
-			// 每日飾品、公開與自開 Raid 使用同一種面板入口
-			function addQuestPickerButton(area) {
-				const button = document.createElement("button");
-				button.type = "button";
-				button.setAttribute("style",baseBtnStyle + "width:100%;margin-top:4px;");
-				applyButtonHoverEffect(button);
-				area.appendChild(button);
-				return button;
-			}
-			buildDailyAccessoryPicker(addQuestPickerButton(robotDailyArea));
+			buildDailyAccessoryPicker(addPanelDialogButton(robotDailyArea));
 			robotPanel.appendChild(robotDailyArea);
 
 			const robotPublicArea = document.createElement("div");
 			robotPublicArea.appendChild(createSectionHeader("ROBOT PUBLIC"));
-			// 血量門檻
+			//血量門檻
 			const pubHpLabel = document.createElement("label");
 			pubHpLabel.setAttribute("style",rowStyle);
 			pubHpLabel.appendChild(document.createTextNode("大於血量%"));
@@ -1416,7 +1656,7 @@ function onGameFrame() {
 			};
 			pubHpLabel.appendChild(pubHpInput);
 			robotPublicArea.appendChild(pubHpLabel);
-			// 人數門檻
+			//人數門檻
 			const pubPartLabel = document.createElement("label");
 			pubPartLabel.setAttribute("style",rowStyle);
 			pubPartLabel.appendChild(document.createTextNode("小於人數"));
@@ -1433,7 +1673,7 @@ function onGameFrame() {
 			};
 			pubPartLabel.appendChild(pubPartInput);
 			robotPublicArea.appendChild(pubPartLabel);
-			buildPublicRaidPicker(addQuestPickerButton(robotPublicArea));
+			buildPublicRaidPicker(addPanelDialogButton(robotPublicArea));
 
 			robotPanel.appendChild(robotPublicArea);
 
@@ -1461,7 +1701,7 @@ function onGameFrame() {
 
 			const robotMyRaidArea = document.createElement("div");
 			robotMyRaidArea.appendChild(createSectionHeader("ROBOT MY RAID"));
-			buildMyRaidPicker(addQuestPickerButton(robotMyRaidArea));
+			buildMyRaidPicker(addPanelDialogButton(robotMyRaidArea));
 			robotPanel.appendChild(robotMyRaidArea);
 
 			const robotUnionArea = document.createElement("div");
@@ -1543,9 +1783,13 @@ function onGameFrame() {
 			_debugLogBox.appendChild(document.createTextNode("\n" + error));
 		}
 	}
-	/** @description 建立每日飾品與 Raid 共用的屬性分組視窗 */
-	function createQuestPicker(id,title,inputType) {
+	/**
+	 * @description 建立面板設定與關卡選擇共用的對話框,內容可單獨捲動,標題和完成按鍵固定在外側
+	 * @returns {Object} 視窗、內容區、提示區、完成按鍵與開啟方法,交由各視窗綁定儲存邏輯
+	 */
+	function createPanelDialog(id,title) {
 		const dialog = document.createElement("dialog");
+		dialog.id = id;
 		dialog.setAttribute("aria-labelledby",`${id}-title`);
 		dialog.setAttribute("style","position:fixed;inset:0 auto auto 0;margin:0;box-sizing:border-box;width:min(480px,calc(100% - 16px));height:fit-content;max-height:calc(100% - 48px);padding:8px;overflow:hidden;border:1px solid #77652e;border-radius:8px;background:#18181e;color:#f0f0f0;color-scheme:dark;font:13px system-ui,sans-serif;");
 		dialog.innerHTML = `
@@ -1563,7 +1807,7 @@ function onGameFrame() {
 		const status = dialog.querySelector('[role="status"]');
 		const done = dialog.querySelector('[data-action="done"]');
 
-		// 以拖曳後的控制面板為中心。靠近左右邊緣時先縮窄視窗，再限制位置避免超出畫面
+		/** @description 以拖曳後的 _uiContainer 中心定位,靠近邊緣時先限寬,再把視窗移回可見範圍 */
 		function centerOnPanel() {
 			if (!dialog.open) return;
 			const panel = _uiContainer.getBoundingClientRect();
@@ -1577,11 +1821,12 @@ function onGameFrame() {
 			dialog.style.left = `${Math.max(0,Math.min(centerX - bounds.width / 2,width - bounds.width))}px`;
 			dialog.style.top = `${Math.max(0,Math.min(centerY - bounds.height / 2,height - bounds.height))}px`;
 		}
-		// Raid 清單非同步載入後高度會改變，開啟期間持續依實際尺寸校正
+		//切換延遲分頁、顯示輸入錯誤或載入 Raid 清單都會改變高度,依更新後的尺寸重新置中
 		const resizeObserver = new ResizeObserver(centerOnPanel);
+		/** @description 開啟視窗並只捲回內部清單頂端,避免瀏覽器為了聚焦輸入框而捲動遊戲頁面 */
 		function show() {
-			// showModal 會立即聚焦第一個可操作的項目，可能連帶捲動外層遊戲頁面。
-			// 暫停自動聚焦，等視窗置中後再讓視窗本身取得焦點。
+			//showModal 會立即聚焦第一個可操作的項目,可能連帶捲動外層遊戲頁面
+			//暫停自動聚焦,等視窗置中後再讓視窗本身取得焦點
 			dialog.inert = true;
 			try {
 				dialog.showModal();
@@ -1595,13 +1840,379 @@ function onGameFrame() {
 			resizeObserver.observe(_uiContainer);
 			window.addEventListener("resize",centerOnPanel);
 		}
+		//關閉後才停止監看尺寸,若關閉事件抵達時已重新開啟,保留本次監看
 		dialog.onclose = () => {
 			if (dialog.open) return;
 			resizeObserver.disconnect();
 			window.removeEventListener("resize",centerOnPanel);
 		};
 
-		// 屬性標題和第一排選項並排，換行時讓選項維持對齊
+		return { dialog,list,status,done,show };
+	}
+	/** @description 開場自動設定。各分頁共用一份草稿，按完成後才套用到下一場新戰鬥。 */
+	function buildBattleAutoModeDialog(openButton) {
+		const { dialog,list,done,show } = createPanelDialog("pk-battle-auto","開場自動戰鬥設定");
+		openButton.setAttribute("aria-haspopup","dialog");
+		openButton.setAttribute("aria-controls",dialog.id);
+		dialog.style.width = "min(392px,calc(100% - 16px))";
+		list.parentElement.style.maxHeight = "calc(100dvh - 66px)";
+		list.innerHTML = `
+			<label style="display:flex;align-items:center;gap:5px;margin:2px 0 8px;cursor:pointer;">
+				<input type="checkbox" style="margin:0;accent-color:#ffc800;">啟用開場設定
+				<small data-state style="margin-left:auto;color:#ffdc76;"></small>
+			</label>
+			<div data-groups style="display:flex;gap:4px;margin-bottom:5px;"></div>
+			<div data-fields></div>
+			<div style="margin-top:7px;color:#c6c6d1;font-size:11px;line-height:1.5;">
+				「維持原狀」保留進場時的 AUTO 狀態。<br>
+				「手動／自訂」關閉遊戲 AUTO。開啟「自動攻擊」時由腳本出招，關閉時由你操作。<br>
+				「自訂優先」在「自動攻擊」關閉時改用標示的備用模式。
+			</div>`;
+		const enabled = list.querySelector("input");
+		const state = list.querySelector("[data-state]");
+		const groups = list.querySelector("[data-groups]");
+		const fields = list.querySelector("[data-fields]");
+		const sections = new Map();
+		const inputs = new Map();
+		const buttonStyle = "min-height:25px;padding:2px 7px;cursor:pointer;border:1px solid #575459;border-radius:4px;background:#29292f;color:#eee;font:12px system-ui,sans-serif;";
+		//一般 Raid 的清單由遊戲頁讀取。獨立草稿保留未載入的關卡，也避免慢到的回應覆蓋已修改的選項。
+		const raidPanel = document.createElement("div");
+		raidPanel.style.cssText = "border-bottom:1px solid #48454c;padding-bottom:4px;margin-bottom:4px;";
+		const raidStatus = document.createElement("small");
+		raidStatus.style.cssText = "display:block;color:#ffdc76;line-height:1.5;";
+		const elements = document.createElement("div");
+		elements.style.cssText = "display:flex;gap:3px;margin:4px 0;";
+		const raidList = document.createElement("div");
+		raidPanel.append(raidStatus,elements,raidList);
+		let raidDraft = {};
+		let raidQuests;
+		let raidElement;
+		let raidRequest;
+		let raidTimer;
+		raidList.onchange = event => {
+			const select = event.target;
+			//高等關卡可明確選回「自訂優先」，以 null 覆蓋舊區間的固定模式。
+			raidDraft[select.name] = select.value === "" ? null : Number(select.value);
+		};
+		function showElement(element) {
+			raidElement = element;
+			for (const button of elements.children) {
+				const active = Number(button.value) === element;
+				button.setAttribute("aria-pressed",String(active));
+				button.style.color = active ? "#ffdc76" : "#ddd";
+				button.style.borderColor = active ? "#ffc800" : "#575459";
+			}
+			raidList.replaceChildren();
+			const name = RAID_ELEMENT_NAMES[element] ?? "屬性 " + element;
+			for (const quest of raidQuests) {
+				if (quest.element !== element) continue;
+				const row = getRaidAutoModeRow(element,quest.level);
+				row.label = name + " Lv." + quest.level;
+				const select = addRow(raidList,row,quest);
+				select.value = readBattleAutoMode(row,raidDraft) ?? "";
+				select.onchange();
+			}
+		}
+		function renderRaids() {
+			elements.replaceChildren();
+			raidList.replaceChildren();
+			if (!raidQuests) return;
+			const available = new Set(raidQuests.map(quest => quest.element));
+			for (const element of available) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.value = element;
+				button.textContent = RAID_ELEMENT_NAMES[element] ?? element;
+				button.style.cssText = buttonStyle + "flex:1;padding:1px 3px;";
+				button.onclick = () => showElement(element);
+				elements.appendChild(button);
+			}
+			showElement(available.has(raidElement) ? raidElement : raidQuests[0].element);
+		}
+		//每次打開設定後，首次進入 Raid 分頁才請求更新。快取可先編輯，開戰時不用等待連線。
+		function loadRaids() {
+			if (raidRequest) return;
+			raidQuests = readRaidCatalog(gameStorage.getValue("battleAutoRaidCatalog"));
+			renderRaids();
+			raidRequest = crypto.randomUUID();
+			raidStatus.textContent = raidQuests ? "正在更新一般 Raid…" : "正在讀取一般 Raid…";
+			raidTimer = setTimeout(() => {
+				raidStatus.textContent = raidQuests ? "更新逾時，顯示先前的清單。" : "讀取逾時，請在遊戲載入後重新開啟。";
+				raidRequest = null;
+			},12000);
+			gameStorage.setValue("battleAutoRaidCatalogRequest",raidRequest);
+		}
+		gameStorage.addValueChangeListener("battleAutoRaidCatalog",(_key,_previous,snapshot) => {
+			if (!dialog.open || !raidRequest || snapshot?.requestId !== raidRequest) return;
+			clearTimeout(raidTimer);
+			const catalog = readRaidCatalog(snapshot);
+			raidQuests = catalog ?? raidQuests;
+			raidStatus.textContent = !catalog || snapshot.failed ?
+				(raidQuests ? "無法更新，顯示先前的清單。" : "無法讀取一般 Raid，請在遊戲載入後重新開啟。") : "";
+			renderRaids();
+		});
+		dialog.addEventListener("close",() => {
+			if (dialog.open) return;
+			clearTimeout(raidTimer);
+			raidRequest = null;
+		});
+		function selectGroup(current) {
+			for (const [group,{ button,section }] of sections) {
+				const active = group === current;
+				section.hidden = !active;
+				button.setAttribute("aria-pressed",String(active));
+				button.style.color = active ? "#ffdc76" : "#ddd";
+				button.style.borderColor = active ? "#ffc800" : "#575459";
+			}
+			if (current.raid) loadRaids();
+			list.scrollTop = 0;
+		}
+		//保留原規則中依「自動攻擊」決定的列。空字串表示自訂優先，不能當作數字 0 儲存。
+		function addRow(section,row,quest) {
+			const label = document.createElement("label");
+			label.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 146px;align-items:center;gap:4px;padding:2px 0;margin:0;font-size:12px;";
+			const select = document.createElement("select");
+			select.name = row.key;
+			select.style.cssText = "box-sizing:border-box;min-width:0;width:100%;height:24px;padding:0 4px;border:1px solid #575459;border-radius:4px;background:#101014;font:12px system-ui,sans-serif;cursor:pointer;";
+			if (row.preferCustom) {
+				select.add(new Option(row.state === 2 ? "自訂優先，否則紅" : "自訂優先，否則不變",""));
+			}
+			for (const [value,text] of BATTLE_AUTO_STATES) select.add(new Option(text,String(value)));
+			select.onchange = () => {
+				select.style.color = select.value === "1" ? "#85eba7" : select.value === "2" ? "#ff9797" : "#eee";
+			};
+			const caption = document.createElement("span");
+			caption.textContent = row.label;
+			if (quest) {
+				label.title = quest.title || row.label;
+				caption.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+				const title = document.createElement("small");
+				title.style.cssText = "margin-left:6px;color:#bbbcc8;font-size:11px;";
+				title.textContent = quest.title;
+				caption.appendChild(title);
+			}
+			label.append(caption,select);
+			section.appendChild(label);
+			return select;
+		}
+		for (const group of BATTLE_AUTO_MODE_GROUPS) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.textContent = group.title;
+			button.style.cssText = buttonStyle + "flex:1;padding:2px 4px;";
+			button.onclick = () => selectGroup(group);
+			const section = document.createElement("div");
+			sections.set(group,{ button,section });
+			groups.appendChild(button);
+			fields.appendChild(section);
+			if (group.raid) section.appendChild(raidPanel);
+			for (const row of group.rows) inputs.set(row,addRow(section,row));
+		}
+		function fill(saved) {
+			//即使沒有開啟 Raid 分頁或這次清單不完整，也要保留其他關卡及舊區間設定。
+			raidDraft = Object.fromEntries(Object.entries(saved ?? {}).filter(([key]) => /^raid(:\d+:\d+|Low|Mid|High)$/.test(key)));
+			if (raidQuests) renderRaids();
+			for (const [row,select] of inputs) {
+				select.value = readBattleAutoMode(row,saved) ?? "";
+				select.onchange();
+			}
+		}
+		//總開關沿用舊設定。停用時仍可編輯並保留各列，下次啟用不必重設。
+		function updateButton() {
+			openButton.textContent = gameStorage.getValue("isAutoBattleModeEnabled",false) ? "開場自動設定 · 開" : "開場自動設定 · 關";
+		}
+		enabled.onchange = () => {
+			state.textContent = enabled.checked ? "下一場戰鬥生效" : "停用中，僅儲存選項";
+		};
+		const reset = document.createElement("button");
+		reset.type = "button";
+		reset.textContent = "還原全部預設";
+		reset.style.cssText = buttonStyle + "float:left;";
+		reset.onclick = () => fill(null);
+		const cancel = document.createElement("button");
+		cancel.type = "button";
+		cancel.textContent = "取消";
+		cancel.style.cssText = buttonStyle + "margin-right:5px;";
+		cancel.onclick = () => dialog.close();
+		done.style.cssText = buttonStyle + "color:#1b1709;background:#ffcb40;border-color:#ffcb40;font-weight:bold;padding:2px 14px;";
+		done.before(reset,cancel);
+		openButton.onclick = () => {
+			if (dialog.open) return;
+			enabled.checked = gameStorage.getValue("isAutoBattleModeEnabled",false);
+			enabled.onchange();
+			clearTimeout(raidTimer);
+			raidRequest = null;
+			raidQuests = null;
+			fill(gameStorage.getValue("battleAutoModes"));
+			selectGroup(BATTLE_AUTO_MODE_GROUPS[0]);
+			show();
+		};
+		done.onclick = () => {
+			const modes = { ...raidDraft };
+			for (const [row,select] of inputs) {
+				if (select.value === "") continue;
+				const mode = Number(select.value);
+				if (mode !== readBattleAutoMode(row,null)) modes[row.key] = mode;
+			}
+			gameStorage.setValue("battleAutoModes",modes);
+			gameStorage.setValue("isAutoBattleModeEnabled",enabled.checked);
+			updateButton();
+			dialog.close();
+		};
+		gameStorage.addValueChangeListener("isAutoBattleModeEnabled",updateButton);
+		updateButton();
+	}
+	/**
+	 * @description 依 ANIMATION_DELAY_GROUPS 建立四個分頁,所有修改先保留在輸入框,按完成才套用
+	 * @param {HTMLButtonElement} openButton - SPEED 區的入口按鍵,重複開啟時共用已建立的視窗
+	 */
+	function buildAnimationDelayDialog(openButton) {
+		const { dialog,list,status,done,show } = createPanelDialog("pk-animation-delays","動畫延遲設定(毫秒)");
+		openButton.textContent = "動畫延遲設定";
+		openButton.setAttribute("aria-haspopup","dialog");
+		openButton.setAttribute("aria-controls",dialog.id);
+		dialog.style.width = "min(416px,calc(100% - 16px))";
+		//每個標籤多一行預設值,讓內容依分頁高度展開,只有視窗高度不足時才捲動清單
+		list.parentElement.style.maxHeight = "calc(100dvh - 66px)";
+		list.innerHTML = `
+			<div data-groups style="display:flex;gap:3px;margin-bottom:7px;"></div>
+			<div data-fields></div>
+			<label style="display:flex;align-items:center;gap:5px;margin:8px 0 4px;cursor:pointer;">
+				<input type="checkbox" style="margin:0;accent-color:#ffc800;">略過共用動畫等待(含進場)
+			</label>
+			<div data-hint style="font-size:11px;line-height:1.5;color:#c6c6d1;"></div>`;
+		const groups = list.querySelector("[data-groups]");
+		const fields = list.querySelector("[data-fields]");
+		//修改欄位時先隱藏上一次的錯誤,按完成時再檢查所有分頁
+		fields.oninput = () => { status.hidden = true; };
+		const skip = list.querySelector('input[type="checkbox"]');
+		const hint = list.querySelector("[data-hint]");
+		//inputs 以設定鍵找到輸入框與所屬分頁,驗證失敗時可直接跳回該欄位
+		//sections 以分組物件找到頁籤及內容,切換時不必重建輸入框
+		const inputs = new Map();
+		const sections = new Map();
+		let currentGroup;
+		const buttonStyle = "min-height:25px;padding:2px 7px;cursor:pointer;border:1px solid #575459;border-radius:4px;background:#29292f;color:#eee;font:12px system-ui,sans-serif;";
+		/** @description 切換目前分頁、提示和按鍵狀態,保留其他分頁尚未儲存的數值 */
+		function selectGroup(current) {
+			currentGroup = current;
+			updateHint();
+			for (const [group,{ button,grid }] of sections) {
+				const active = group === current;
+				grid.hidden = !active;
+				button.setAttribute("aria-pressed",String(active));
+				button.style.color = active ? "#ffdc76" : "#ddd";
+				button.style.borderColor = active ? "#ffc800" : "#575459";
+			}
+			list.scrollTop = 0;
+		}
+		//各分頁只建立一次,面板與遊戲頁共用同一張欄位表,新增項目時不必再手動對應欄位順序
+		for (const group of ANIMATION_DELAY_GROUPS) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.textContent = group.title;
+			button.style.cssText = buttonStyle + "flex:auto;padding:2px 4px;";
+			button.onclick = () => selectGroup(group);
+			groups.appendChild(button);
+			const grid = document.createElement("div");
+			const rows = document.createElement("div");
+			rows.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 10px;";
+			grid.appendChild(rows);
+			fields.appendChild(grid);
+			sections.set(group,{ button,grid });
+			for (const { key,label,ms,referenceMs } of group.fields) {
+				const row = document.createElement("label");
+				row.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 62px;align-items:center;column-gap:3px;font-size:12px;margin:0;";
+				//標籤顯示固定的預設值,修改輸入框後仍可對照,留白沿用遊戲的欄位只列遊戲預設
+				const defaults = document.createElement("small");
+				defaults.style.cssText = "grid-column:1/-1;color:#bfc0cf;font-size:11px;line-height:14px;";
+				defaults.textContent = ms === undefined ? `遊戲預設 ${referenceMs}` : `預設 ${ms}`;
+				if (ms !== undefined && ms !== referenceMs) defaults.textContent += ` · 遊戲 ${referenceMs}`;
+				row.title = key;
+				const input = document.createElement("input");
+				input.type = "number";
+				input.name = key;
+				input.min = "0";
+				input.step = "1";
+				//ms 可能為 0,仍是必填欄位,只有可留白的欄位才顯示灰字,儲存時不將參考值當成輸入值
+				input.required = ms !== undefined;
+				input.placeholder = input.required ? "" : String(referenceMs);
+				input.style.cssText = "width:62px;min-width:0;box-sizing:border-box;height:24px;padding:1px 3px;text-align:right;background:#101014;border:1px solid #575459;border-radius:4px;color:#fff;font:12px system-ui,sans-serif;";
+				row.append(label,input,defaults);
+				rows.appendChild(row);
+				inputs.set(key,{ group,label,input });
+			}
+		}
+		/** @description 優先提示略過共用等待的風險,未勾選時依目前分頁說明原值、預設等待或 Raid 套用時機 */
+		function updateHint() {
+			hint.style.color = skip.checked ? "#ffcc80" : "#c6c6d1";
+			if (skip.checked) {
+				hint.textContent = "將跳過進場、進度條和部分技能的等待。若技能卡住,請取消勾選。";
+			} else if (currentGroup?.fields.some(field => field.ms === undefined)) {
+				hint.textContent = "灰字是遊戲參考值。留空沿用遊戲原值,填 0 則不等待。";
+			} else {
+				hint.textContent = currentGroup?.raid ? "首次進入 Raid 後套用。0 表示不等待。" : "遊戲未指定時間時才使用預設等待。";
+			}
+			//共用等待開關不會改變強化與突破的計時,勾選時仍顯示該分頁的說明
+			if (currentGroup?.note) hint.textContent += currentGroup.note;
+		}
+		//勾選時僅更新提示,不清空延遲數值,關閉略過後可沿用原設定
+		skip.onchange = updateHint;
+		/** @description 開啟或還原時填入所有分頁及開關,用 ?? 保留明確輸入的 0,未指定的欄位才留白 */
+		function fill(delays,skipWait) {
+			for (const [key,{ input }] of inputs) input.value = delays[key] ?? "";
+			skip.checked = skipWait;
+			updateHint();
+			status.hidden = true;
+		}
+		const reset = document.createElement("button");
+		reset.type = "button";
+		reset.textContent = "還原全部預設";
+		reset.style.cssText = buttonStyle + "float:left;";
+		//傳 null 讓 readAnimationDelays 略過儲存紀錄,還原所有分頁的腳本預設並取消勾選,按完成前仍可取消
+		reset.onclick = () => fill(readAnimationDelays(null),false);
+		const cancel = document.createElement("button");
+		cancel.type = "button";
+		cancel.textContent = "取消";
+		cancel.style.cssText = buttonStyle + "margin-right:5px;";
+		//取消和 Esc 都只關閉視窗,下一次開啟會從儲存紀錄重新填入
+		cancel.onclick = () => dialog.close();
+		done.style.cssText = buttonStyle + "color:#1b1709;background:#ffcb40;border-color:#ffcb40;font-weight:bold;padding:2px 14px;";
+		done.before(reset,cancel);
+		//每次開啟都讀取目前平台的數值和舊版 skipAnimationDelay 開關,再從基本分頁開始
+		openButton.onclick = () => {
+			if (dialog.open) return;
+			fill(readAnimationDelays(),gameStorage.getValue("skipAnimationDelay",false));
+			selectGroup(ANIMATION_DELAY_GROUPS[0]);
+			show();
+		};
+		//先驗證四個分頁,遇到第一個錯誤就切換至該頁並停止,避免只儲存部分欄位
+		done.onclick = () => {
+			const delays = {};
+			for (const [key,{ group,label,input }] of inputs) {
+				//空白的進階欄位不寫入,不可把未完成的輸入或空字串轉成 0
+				if (!input.required && input.value === "" && !input.validity.badInput) continue;
+				if (!isAnimationDelayMs(input.valueAsNumber)) {
+					selectGroup(group);
+					status.textContent = `${label}請輸入非負整數,最多 2147483647 毫秒。`;
+					status.hidden = false;
+					input.focus({ preventScroll: true });
+					//只捲動視窗內的清單,不改變外層遊戲頁面位置
+					list.scrollTop = Math.max(0,input.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom);
+					return;
+				}
+				delays[key] = input.valueAsNumber;
+			}
+			//以完整物件取代舊設定,這樣清空的進階欄位才會從紀錄移除,開關沿用原來的獨立儲存鍵
+			gameStorage.setValue("animationDelays",delays);
+			gameStorage.setValue("skipAnimationDelay",skip.checked);
+			dialog.close();
+		};
+	}
+	/** @description 建立每日飾品與 Raid 共用的屬性分組視窗 */
+	function createQuestPicker(id,title,inputType) {
+		const { dialog,list,status,done,show } = createPanelDialog(id,title);
+		//屬性標題和第一排選項並排,換行時讓選項維持對齊
 		function addGroup(element,name) {
 			const group = document.createElement("div");
 			group.setAttribute("role","group");
@@ -1632,10 +2243,10 @@ function onGameFrame() {
 		}
 		return { dialog,list,status,done,addGroup,addOption,show };
 	}
-	/** @description 每日飾品在所有屬性中單選一關，按「完成」後儲存原有的關卡 ID */
+	/** @description 每日飾品在所有屬性中單選一關,按完成後儲存原有的關卡 ID */
 	function buildDailyAccessoryPicker(openButton) {
 		const { dialog,list,done,addGroup,addOption,show } = createQuestPicker("pk-daily-accessory","選擇飾品關卡","radio");
-		// 每列從第 1 層排到第 10 層，關卡 ID 依遊戲資料對應
+		//每列從第 1 層排到第 10 層,關卡 ID 依遊戲資料對應
 		const questIdsByElement = {
 			火: [5,6,7,8,30,42,52,62,72,82],
 			水: [9,10,11,12,31,43,53,63,73,83],
@@ -1686,13 +2297,12 @@ function onGameFrame() {
 		const picker = createQuestPicker("pk-my-raid","選擇自開 Raid","checkbox");
 		setupRaidPicker(openButton,picker,"myRaid",readMyRaidSelection);
 	}
-	/** @description 依屬性分組顯示等級，按「完成」後才將本次勾選寫回對應的設定 */
+	/** @description 依屬性分組顯示等級,按完成後才將本次勾選寫回對應的設定 */
 	function setupRaidPicker(openButton,picker,prefix,readSelection) {
-		const elementNames = { 0: "火",1: "水",2: "風",3: "雷",4: "闇",5: "光",8: "幻" };
 		const { dialog,list,status,done,addGroup,addOption,show } = picker;
 		const selectionKey = prefix + "ElementLevels";
 		const catalogKey = prefix + "Catalog";
-		let quests = buildRaidOptions(gameStorage.getValue(catalogKey)?.quests);
+		let quests = readRaidCatalog(gameStorage.getValue(catalogKey));
 		let draft = new Set();
 		let edited = false;
 		let catalogLoaded = false;
@@ -1723,7 +2333,7 @@ function onGameFrame() {
 			const optionsByElement = new Map();
 			for (const quest of quests ?? []) {
 				if (!optionsByElement.has(quest.element)) {
-					const name = elementNames[quest.element] ?? `屬性 ${quest.element}`;
+					const name = RAID_ELEMENT_NAMES[quest.element] ?? `屬性 ${quest.element}`;
 					optionsByElement.set(quest.element,addGroup(quest.element,name));
 				}
 				const options = optionsByElement.get(quest.element);
@@ -1746,8 +2356,9 @@ function onGameFrame() {
 			if (requestId && requestId !== snapshot?.requestId) return;
 			clearTimeout(requestTimer);
 			requestId = null;
-			quests = buildRaidOptions(snapshot?.quests) ?? quests;
-			catalogLoaded = Boolean(snapshot?.quests && !snapshot.failed);
+			const catalog = readRaidCatalog(snapshot);
+			quests = catalog ?? quests;
+			catalogLoaded = Boolean(catalog && !snapshot.failed);
 			setLoadMessage(snapshot?.failed ? "無法讀取 Raid 清單，請稍後重新開啟。" : "");
 			if (!edited) restoreDraft();
 			renderList();
@@ -1866,7 +2477,7 @@ function onGameFrame() {
 		try {
 			const styleNode = document.createElement('style');
 			styleNode.id = 'conditional-shield-style';
-			// 只有當 html 標籤擁有 .shield-killer-on 類別時,才會強制壓制 #shield
+			//只有當 html 標籤擁有 .shield-killer-on 類別時,才會強制壓制 #shield
 			styleNode.innerHTML = `
 				html.shield-killer-on #shield {
 					display: none !important;
@@ -2062,7 +2673,10 @@ function onGameFrame() {
 function onGameApp() {
 	const sendGameFrameMessage = createGameFrameSender();
 	let _animationSpeedFactor = gameStorage.getValue("animationSpeedFactor",2.3);//動畫加速
-	let _animationDelay = gameStorage.getValue("skipAnimationDelay",false);//取消動畫延遲
+	//略過開關和各項時間分開管理,_animationDelays 為 null 時尚未初始化,_originalAnimationDelays 只保存本次遊戲的原值
+	let _skipAnimationDelay = gameStorage.getValue("skipAnimationDelay",false) === true;//沿用原有的共用等待開關
+	let _animationDelays = null;//遊戲完成載入時才套用數值
+	const _originalAnimationDelays = new Map();//曾經手動調整的進階項目原值
 	let _autoAttackEnabled = gameStorage.getValue("isAutoAttackEnabled",false);//自動攻擊
 	let _isAutoDeployEnabled = gameStorage.getValue("isAutoDeployEnabled",false);//自動選擇幻獸與隊伍進場
 	let _autoRetryEnabled = gameStorage.getValue("isAutoRetryEnabled",false);//自動再挑戰
@@ -2097,6 +2711,7 @@ function onGameApp() {
 	let _battleWorld = null;//戰鬥場景
 	let _language = 0;//遊戲顯示語言,0:jp,1:cht,2:en
 	let _questType = "unknown";//關卡類型
+	let _raidBattlePair = null;//只在場次相符時使用進場前取得的敵方屬性與等級
 	let _apItemId = null;//AP道具ID(小聖靈藥)
 	let _ap2ItemId = null;//AP道具ID(大聖靈藥)
 	let _bpItemId = null;//BP道具ID(能量種子)
@@ -2107,7 +2722,7 @@ function onGameApp() {
 	let _enemyCount = 0;//進場時關卡敵人數量
 	let _playerActionTime = 0;//暫存動作時間,防技能卡住
 	let _raidOverviewData = null;//同一場 Raid 換階段時保留收到的戰況
-	let _raidPointsDelayOk = false;//是否已關閉功績顯示
+	let _raidPointsPrototype = null;//第一次進入 Raid 後可即時調整功績演出
 	let _attackButtonHookOk = false;//是否已加入點擊攻擊更新時間戳記
 	let _lastBattleTimestamp = 0;//記錄上次戰鬥時更新的時間戳記
 	let _battleLoop = null;//由目前的戰鬥場景持有監控迴圈
@@ -2147,6 +2762,7 @@ function onGameApp() {
 	let _unionEventId = 0;//暫存事件ID
 	let _unionPartyID = 0;//暫存隊伍
 	let _unionElement = 0;//暫存支援幻獸屬性
+	let _unionBattleId = null;//只使用本場公會戰的等級，避免手動進場時沿用上次的紀錄
 	let _unionLevel = 0;//暫存進入關卡等級
 	let _janitorMode = gameStorage.getValue("janitorMode",false);//關卡收屍者模式
 
@@ -2279,8 +2895,15 @@ function onGameApp() {
 				_animationSpeedFactor = newValue;
 				applyAnimationSpeed();//動畫加速
 			});
+			//開關只影響下一次共用等待,不重寫各項時間,也不取消已排定的等待
 			gameStorage.addValueChangeListener("skipAnimationDelay",function(key,oldValue,newValue,remote) {
-				_animationDelay = newValue;//取消動畫延遲
+				_skipAnimationDelay = newValue === true;
+		});
+		gameStorage.addValueChangeListener("animationDelays",function(key,oldValue,newValue) {
+			//遊戲尚未就緒時由 initCacheAndDelay 稍後讀取,就緒後僅更新數值,避免再次安裝攔截或查詢玩家資料
+			if (!_animationDelays) return;
+			_animationDelays = readAnimationDelays(newValue);
+			applyAnimationDelays();
 			});
 			gameStorage.addValueChangeListener("isAutoAttackEnabled",function(key,oldValue,newValue,remote) {
 				_autoAttackEnabled = newValue;//戰鬥開始自動攻擊
@@ -2337,10 +2960,10 @@ function onGameApp() {
 				_autoStampEnabled = newValue;//戰鬥開始發送表情
 			});
 			gameStorage.addValueChangeListener("isRankingEnabled",function(key,oldValue,newValue,remote) {
-				_isRaidOverviewEnabled = newValue;
+				_isRaidOverviewEnabled = newValue;//顯示Raid人員
 			});
 			gameStorage.addValueChangeListener("isAutoBattleModeEnabled",function(key,oldValue,newValue,remote) {
-				_autoBattleModeEnabled = newValue;//自訂紅綠自動
+				_autoBattleModeEnabled = newValue;//啟用各關卡的開場自動設定
 			});
 			gameStorage.addValueChangeListener("isAutoApBpRefillEnabled",function(key,oldValue,newValue,remote) {
 				_autoAPBPEnabled = newValue;//結算自動補給
@@ -2378,6 +3001,9 @@ function onGameApp() {
 			gameStorage.addValueChangeListener("rescueInterval",function(key,oldValue,newValue,remote) {
 				_rescueInterval = newValue;//救援碼詢問間隔時間
 			});
+			gameStorage.addValueChangeListener("battleAutoRaidCatalogRequest",(_key,_oldValue,requestId) => {
+				void refreshRaidCatalog("battleAutoRaid",requestId);
+			});
 			gameStorage.addValueChangeListener("myRaidCatalogRequest",(_key,_oldValue,requestId) => {
 				void refreshRaidCatalog("myRaid",requestId);
 			});
@@ -2397,7 +3023,7 @@ function onGameApp() {
 				void refreshRaidCatalog("publicRaid",requestId);
 			});
 			gameStorage.addValueChangeListener("publicRaidElementLevels",(_key,previous,selection) => {
-				// 已因空清單暫停時,重新勾選可從非戰鬥場景繼續搜尋
+				//已因空清單暫停時,重新勾選可從非戰鬥場景繼續搜尋
 				if (previous?.length || !selection?.length || _autonomousRobot !== "public" || _currentSceneName === "battle") return;
 				robotRun("submitOrder");
 			});
@@ -2518,7 +3144,7 @@ function onGameApp() {
 		return function (requestData,reqType = "normal") {
 			//在遊戲正規化 ID 與網址前保存請求,回應會沿用同一個 requestId
 			const request = { requestId: ++_httpRequestId,method,url: requestData?.url };
-			//關閉傳輸日誌時,只保留用來更新「再次挑戰」紀錄的請求
+			//關閉傳輸日誌時,只保留用來更新再次挑戰紀錄的請求
 			if (_logPacketsEnabled || getBattleRequestKind(method,request.url,requestData?.json)) {
 				enqueueHttpPacket({ ...requestData,...request,phase: "request" });
 			}
@@ -3081,6 +3707,7 @@ function onGameApp() {
 			//飾品效果使用文字顯示(移除,公式已實作)
 			//武器與幻獸效果使用文字顯示
 			initEquipmentEffectHover();
+			//這 1200 毫秒留給遊戲初始化,使用瀏覽器計時器,與面板的預設等待無關
 			setTimeout(initCacheAndDelay,1200);
 			debugLog('initialization part4 starting...');
 		} catch(error) {
@@ -3410,7 +4037,7 @@ function onGameApp() {
 			const attackName = attack?.name ?? data.attack_name;
 			const attackDescription = attack?.description ?? data.attack_description;
 			if (attackName || attackDescription) {
-				const cooldown = Number(attack?.turn) > 0 ? `（${attack.turn} 回合）` : "";
+				const cooldown = Number(attack?.turn) > 0 ? `(${attack.turn} 回合)` : "";
 				rows.push({ name: `召喚${attackName ? ` · ${attackName}` : ""}${cooldown}`,description: attackDescription });
 			}
 			const hasMain = appendSummonEffects(rows,"MAIN",main,data.effect_description);
@@ -3441,97 +4068,70 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 初始化步驟,取得遊戲數據快取與降低演出延遲
-	*/
+	 * @description 將各分頁設定寫入遊戲,即使勾選略過,也保留設定值,讓獨立動畫及取消勾選後的等待正常使用
+	 * @param {boolean} [raidOnly=false] - 首次取得功績原型時傳 true,只補套用 Raid 欄位,其他時候更新所有已就緒的群組
+	 */
+	function applyAnimationDelays(raidOnly = false) {
+		for (const { fields,raid } of ANIMATION_DELAY_GROUPS) {
+			if (raidOnly && !raid) continue;
+			//一般欄位從 kh 開始尋找,尚未進入 Raid 時先跳過功績群組,保留使用者設定
+			const root = raid ? _raidPointsPrototype : kh;
+			if (!root) continue;
+			for (const { key,ms,seconds,hook } of fields) {
+				//共用等待、強化與突破由各自的攔截函式取得最新值,無須在 kh 上查找同名屬性
+				if (hook) continue;
+				const value = _animationDelays[key];
+				//從未覆寫的空白欄位不碰遊戲值,若之前有改過,則往下取出原值復原
+				if (value === undefined && !_originalAnimationDelays.has(key)) continue;
+				//路徑只來自固定欄位表,不同版本缺少的模組或屬性直接略過
+				const path = key.split(".");
+				//例如 Summon.prototype.FADE_SPEED,最後一段是要寫入的欄位,前面各段依序找到 kh.Summon.prototype
+				const property = path.pop();
+				const target = path.reduce((object,name) => object?.[name],root);
+				if (typeof target?.[property] !== "number") continue;
+				//進階項目在第一次覆寫前記住遊戲實際值,清空即可復原,不假設各版本預設相同
+				if (ms === undefined && !_originalAnimationDelays.has(key)) {
+					_originalAnimationDelays.set(key,target[property]);
+				}
+				//只有面板傳入的新值才換算單位,例如 100 毫秒寫入秒制欄位為 0.1,快取的原值已是遊戲單位
+				const next = value === undefined ? _originalAnimationDelays.get(key) : value / (seconds ? 1000 : 1);
+				//清空後解除覆寫紀錄,下次手動設定時會重新擷取當時的遊戲原值
+				if (value === undefined) _originalAnimationDelays.delete(key);
+				if (target[property] === next) continue;
+				debugLog(`${key}: ${target[property]} -> ${next}`);
+				target[property] = next;
+			}
+		}
+	}
+	/**
+	 * @description 攔截 khutil.getPromiseToDelayAnimation 的時間參數,保留原生 Q Promise、呼叫對象及完成時傳回的值
+	 * 依 Game/components-pc/core/build/js/min.js,傳入 0 時原函式直接回傳 Q.resolve(resolveValue),
+	 * 正數則換算為秒,交給目前場景的 scheduleOnce,略過只省去這段排程,不會強制播放中的演出結束
+	 * 開關也涵蓋欄位表以外的共用等待,例如單位進場後的 100 毫秒,直接呼叫 Q.delay 或 Cocos 動作不經此處
+	 */
+	function initAnimationDelayHook() {
+		if (typeof khutil === "undefined" || typeof khutil.getPromiseToDelayAnimation !== "function") return;
+		//保存首次取得的遊戲函式,避免重複包裝後互相呼叫
+		if (khutil.getPromiseToDelayAnimationRaw) return;
+		const original = khutil.getPromiseToDelayAnimation;
+		khutil.getPromiseToDelayAnimationRaw = original;
+		//參數預設值在呼叫當下才求值,只有未指定時間時才讀取最新的 defaultDelayMs,明確的 0 也會保留
+		khutil.getPromiseToDelayAnimation = function(delayMs = _animationDelays.defaultDelayMs,resolveValue) {
+			//勾選時連遊戲明確指定的正數也一律傳 0,取消勾選後直接使用該次呼叫的時間
+			return original.call(this,_skipAnimationDelay ? 0 : delayMs,resolveValue);
+		};
+	}
+	/**
+	 * @description 遊戲就緒後套用動畫設定與攔截,再取得玩家、語言和道具等初始化資料
+	 */
 	async function initCacheAndDelay() {
 		try {
-			//降低幻獸出場動畫的淡入/淡出時間
-			const summonFadeSpeed = 0.1;//default 0.3 sec
-			debugLog(`Summon.FADE_SPEED: ${kh.Summon.prototype.FADE_SPEED} -> ${summonFadeSpeed}`);
-			kh.Summon.prototype.FADE_SPEED = summonFadeSpeed
-			//降低角色面板狀態條的動畫播放速度
-			const characterPanelBarAnimationDuration = 0.1;//default 0.1 sec
-			debugLog(`CHARACTER_PANEL_BAR_ANIMATION_DURATION: ${kh.CHARACTER_PANEL_BAR_ANIMATION_DURATION} -> ${characterPanelBarAnimationDuration}`);
-			kh.CHARACTER_PANEL_BAR_ANIMATION_DURATION = characterPanelBarAnimationDuration;
-			//降低敵人血條/狀態條的動畫播放速度
-			const enemyStatusBarAnimationDuration = 0.08;//default 0.08 sec
-			debugLog(`ENEMY_STATUS_BAR_ANIMATION_DURATION: ${kh.ENEMY_STATUS_BAR_ANIMATION_DURATION} -> ${enemyStatusBarAnimationDuration}`);
-			kh.ENEMY_STATUS_BAR_ANIMATION_DURATION = enemyStatusBarAnimationDuration
-			//降低角色死亡時,淡出時間
-			const avatarDieFadeoutDelayTime = 0.1;//default 0.5 sec
-			debugLog(`AVATAR_DIE_FADEOUT_DELAY_TIME: ${kh.AVATAR_DIE_FADEOUT_DELAY_TIME} -> ${avatarDieFadeoutDelayTime}`);
-			kh.AVATAR_DIE_FADEOUT_DELAY_TIME = avatarDieFadeoutDelayTime;
-			//降低關卡進度條動畫開始前的延遲
-			const StageProgressAnimationStartDelay = 0.1;//default 0.2 sec
-			debugLog(`StageProgress.ANIMATION_START_DELAY: ${kh.StageProgress.prototype.ANIMATION_START_DELAY} -> ${StageProgressAnimationStartDelay}`);
-			kh.StageProgress.prototype.ANIMATION_START_DELAY = StageProgressAnimationStartDelay;
-			//降低關卡進度條的淡入延遲
-			const StageProgressFadeInSpeed = 0.1;//default 0.5 sec
-			debugLog(`StageProgress.FADE_IN_SPEED: ${kh.StageProgress.prototype.FADE_IN_SPEED} -> ${StageProgressFadeInSpeed}`);
-			kh.StageProgress.prototype.FADE_IN_SPEED = StageProgressFadeInSpeed;
-			//降低關卡進度條的淡出延遲
-			const StageProgressFadeOutSpeed = 0.1;//default 0.5 sec
-			debugLog(`StageProgress.FADE_OUT_SPEED: ${kh.StageProgress.prototype.FADE_OUT_SPEED} -> ${StageProgressFadeOutSpeed}`);
-			kh.StageProgress.prototype.FADE_OUT_SPEED = StageProgressFadeOutSpeed;
+			//先讀取完整設定,再寫入遊戲欄位並安裝共用等待函式,確保第一次呼叫就有預設值
+			_animationDelays = readAnimationDelays();
+			applyAnimationDelays();
+			initAnimationDelayHook();
+			//強化與突破另由 SceneDelegate 處理,儲存時只更新 _animationDelays,不用重新包裝播放函式
 			await initAnimationAccelerator();
-			//降低我方角色進入戰鬥場景時的延遲
-			const characterEnterBattleAnimationSpeed = 0.1;//default 0.3 sec
-			debugLog(`Character.ENTER_BATTLE_ANIMATION_SPEED: ${kh.Character.prototype.ENTER_BATTLE_ANIMATION_SPEED} -> ${characterEnterBattleAnimationSpeed}`);
-			kh.Character.prototype.ENTER_BATTLE_ANIMATION_SPEED = characterEnterBattleAnimationSpeed;
-			//降低敵方角色進入戰鬥場景時的延遲
-			const enemyEnterBattleAnimationSpeed = 0.1;//default 0.3 sec
-			debugLog(`Enemy.ENTER_BATTLE_ANIMATION_SPEED: ${kh.Enemy.prototype.ENTER_BATTLE_ANIMATION_SPEED} -> ${enemyEnterBattleAnimationSpeed}`);
-			kh.Enemy.prototype.ENTER_BATTLE_ANIMATION_SPEED = enemyEnterBattleAnimationSpeed;
-			//取消各種動畫延遲
-			khutil.getPromiseToDelayAnimationRaw = khutil.getPromiseToDelayAnimation;
-			//依動畫延遲設定立即回傳或安排延後完成
-			khutil.getPromiseToDelayAnimation = function(delayMs,resolveValue) {
-				if (typeof delayMs === 'undefined') delayMs = 1000;
-				if (delayMs <= 0 || _animationDelay) return Promise.resolve(resolveValue);
-				return new Promise(function(resolve) {
-					const delaySeconds = delayMs / 1000;
-					cc.director.getRunningScene().scheduleOnce(function() {
-						resolve(resolveValue);
-					},delaySeconds);
-				});
-			};
-			//進場動畫延遲時間
-			const bwEnterBattleAnimationDelay = 100;//預設600毫秒
-			debugLog(`BattleWorld.ENTER_BATTLE_ANIMATION_DELAY: ${kh.BattleWorld.prototype.ENTER_BATTLE_ANIMATION_DELAY} -> ${bwEnterBattleAnimationDelay}`);
-			kh.BattleWorld.prototype.ENTER_BATTLE_ANIMATION_DELAY = bwEnterBattleAnimationDelay;
-			//Turn回合演出
-			//const turnPrototype = kh.Turn?.prototype;
-			//turnPrototype?.PLAYER_ANIMATION_TIMER = 0;//玩家
-			//turnPrototype?.TURN_ANIMATION_TIMER = 300;//我方回合,預設300毫秒
-			//turnPrototype?.ENEMY_ANIMATION_TIMER = 300;//敵方回合,預設300毫秒
-			//自動戰鬥在 NEXT 按鈕演出結束後等待再點擊
-			//const autoNextPrototype = kh.AutoScenario?.Next?.prototype;
-			//autoNextPrototype?.MOVE_TO_NEXT_STAGE_DELAY_MS = 500;//預設500毫秒
-			//換位依序淡出及淡入,復活會淡入角色,掩護則等跳位動作結束
-			//const battleCommand = kh.BattleCommand;
-			//const revivePrototype = battleCommand?.Revive?.prototype;
-			//battleCommand?.MoveAvatar?.prototype?.FADE_SPEED = 0.2;//換位淡入淡出,預設0.2秒
-			//revivePrototype?.FADE_SPEED = 0.2;//復活淡入,預設0.2秒
-			//kh.BattleUnit?.prototype?.COVER_ANIMATION_SPEED = 0.1;//掩護跳位,預設0.1秒
-			//訊息停留與選取圈屬於畫面顯示時間,選取圈長度來自 Cocos 動作序列
-			//kh.ResultWindow?.prototype?.MAX_SHOW_MESSAGE_TIME = 2000;//預設2000毫秒
-			//以下固定等待經過 getPromiseToDelayAnimation(),會受取消進場延遲開關控制
-			//kh.StartAnimation?.prototype?.ANIMATION_START_DELAY = 0.1;//START播放前
-			//kh.BossAnimation?.prototype?.ANIMATION_START_DELAY = 0.1;//Boss登場前
-			//battleCommand?.Win?.prototype?.WIN_COMMAND_DELAY = 500;//勝利演出
-			//battleCommand?.Heal?.prototype?.VISUAL_EFFECT_SEQUENCE_SPEED = 200;//補血
-			//revivePrototype?.VISUAL_EFFECT_SEQUENCE_SPEED = 200;//復活
-			//battleCommand?.ApplyStatus?.prototype?.APPLY_SPEED = 300;//套用狀態
-			//battleCommand?.RemoveStatus?.prototype?.REMOVE_SPEED = 300;//移除狀態
-			//battleCommand?.SetEnemyChargeTurn?.prototype?.CHARGE_TURN_COMMAND_DELAY = 500;//充能珠更新
-			//Raid 功績的指令等待與提示停留各自計時,由 battleRaidPointsDelay() 在戰鬥開場另外調整
-			//const raidPointsPrototype = battleCommand?.ReceiveRaidPoints?.prototype;
-			//raidPointsPrototype?.COMMAND_DURATION = 1000;//Raid 功績,預設1000毫秒
-			//raidPointsPrototype?.FADE_IN_SPEED = 0.1;//功績淡入,預設0.1秒
-			//raidPointsPrototype?.VISIBLE_DURATION = 1000;//功績停留,預設1000毫秒
-			//raidPointsPrototype?.FADE_OUT_SPEED = 1;//功績淡出,預設1秒
-			//劇情結尾自動轉場
-			//kh.scenario?.Scene?.prototype?.AUTO_TRANSITION_WAIT_TIME = 1000;//預設1000毫秒
 			//取得玩家ID
 			const apiPlayers = kh.createInstance("apiAPlayers");
 			if (apiPlayers) {
@@ -3553,7 +4153,7 @@ function onGameApp() {
 			const currentSceneName = cc?.director?.getRunningScene?.()?.sceneName;
 			sendSceneText(currentSceneName ?? "*");
 			debugLog('initialization ok');
-			//日文版的聲音選單
+			//日文版先等 500 毫秒再找聲音選單的確認按鍵,這是腳本自己的 sleep,略過共用等待仍會執行
 			if (_language === 0) {
 				await sleep(500);
 				const button = cc?.director?.getRunningScene?.()?.seekWidgetByName?.("btn_ok");
@@ -3564,7 +4164,7 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 取消遊戲強化與突破的延遲
+	 * @description 掃描已載入的強化與突破場景,逐一將 SceneDelegate 原型交給 overrideAnimationDelays
 	 */
 	async function initAnimationAccelerator() {
 		try {
@@ -3582,35 +4182,34 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 抽離出的輔助函式：負責攔截目標原型並修改延遲參數
+	 * @description 包裝強化與突破的耗時計算及播放方法,參數順序依 Game/components-pc/game/build/js/min.js 的 EnhEvoAnimation
 	 * @param {Object} targetPrototype - 目標模組的 SceneDelegate 原型物件
 	 * @param {String} moduleName - 模組名稱
 	 */
 	async function overrideAnimationDelays(targetPrototype,moduleName) {
 		try {
-			const delayMs = 50;//50ms
-			//攔截計算動畫播放時間
+			//enh_ 與 evo_ 場景共用同一套方法,只記住該場景的設定鍵,實際計時時才讀取目前的值
 			if (targetPrototype._calcSpendMillisec) {
-				const originalCalcSpend = targetPrototype._calcSpendMillisec;
-				//回傳調整後的動畫耗時
-				targetPrototype._calcSpendMillisec = function (...args) {
-					return delayMs;
-				};
+				const durationKey = moduleName.startsWith("evo_") ? "evolveDelayMs" : "enhanceDelayMs";
+				//耗時估算可直接傳回 0,遊戲在估算值之外另加的 100 毫秒仍由原函式處理
+				targetPrototype._calcSpendMillisec = () => _animationDelays[durationKey];
 			}
-			//攔截突破動畫播放
+			//兩個播放函式都以傳入值 || 300決定開始等待,只有開始等待需將 0 提至 1,避免回到 300 毫秒
 			if (targetPrototype._playEvoAnimations) {
 				const originalPlayEvo = targetPrototype._playEvoAnimations;
-				//以調整過的延遲播放突破動畫
+				//_playEvoAnimations(scene, delayMs) 的第 2 個參數控制 evo_start 前的等待
 				targetPrototype._playEvoAnimations = function (...args) {
-					args[6] = delayMs;return originalPlayEvo.apply(this,args);
+					args[1] = Math.max(1,_animationDelays.evolveDelayMs);
+					return originalPlayEvo.apply(this,args);
 				};
 			}
 			//攔截強化動畫播放
 			if (targetPrototype._playEnhAnimations) {
 				const originalPlayEnh = targetPrototype._playEnhAnimations;
-				//以調整過的延遲播放強化動畫
+				//_playEnhAnimations2 會將等待時間轉交給第 9 個參數,保留第 7 個技能提升等級數和第 8 個大成功旗標
 				targetPrototype._playEnhAnimations = function (...args) {
-					args[6] = delayMs;return originalPlayEnh.apply(this,args);
+					args[8] = Math.max(1,_animationDelays.enhanceDelayMs);
+					return originalPlayEnh.apply(this,args);
 				};
 			}
 		} catch(error) {
@@ -3736,7 +4335,7 @@ function onGameApp() {
 		sendGameFrameMessage({ type: "game_bot_interrupt" });
 	}
 	/**
-	 * @description 按鍵任務的安全包裹器（防連點與保護執行）
+	 * @description 按鍵任務的安全包裹器(防連點與保護執行)
 	 * @param {Function} taskCallback - 要執行的非同步任務
 	 */
 	async function runTaskSafely(taskCallback) {
@@ -3891,7 +4490,7 @@ function onGameApp() {
 					//處理不同寫法的函數字串
 					//匿名函數 (例如 "function(child,...)")
 					if (/^function\s*\(/.test(funcCode)) {
-						// 將 "function(" 替換為 "function 名稱("
+						//將 "function(" 替換為 "function 名稱("
 						funcCode = funcCode.replace(/^function\s*\(/,`function ${keyStr}(`);
 					} else if (!/^function\b/.test(funcCode) && !/^\s*\(/.test(funcCode) && !/=>/.test(funcCode)) {
 						//直接在最前面補上 function
@@ -3966,15 +4565,15 @@ function onGameApp() {
 				debugLog("[Inspect Error] The target object is null or undefined.");
 				return;
 			}
-			// Determine the class/file name
+			//Determine the class/file name
 			const targetName = obj.className || obj.constructor?.name || objName;
 			const propertyMap = new Map();//const allKeys = new Set();
 			let currentObj = obj;
-			// Traverse the prototype chain
+			//Traverse the prototype chain
 			while (currentObj && currentObj !== Object.prototype) {
 				const keys = Reflect.ownKeys(currentObj);
 				for (const key of keys) {
-					if (key === 'constructor') continue;// Use 'continue' instead of 'return' in a loop
+					if (key === 'constructor') continue;//Use 'continue' instead of 'return' in a loop
 					if (!propertyMap.has(key)) {
 						propertyMap.set(key,Object.getOwnPropertyDescriptor(currentObj,key));
 					}
@@ -3983,7 +4582,7 @@ function onGameApp() {
 			}
 			const methods = [];
 			const variables = [];
-			// Categorize and parse types
+			//Categorize and parse types
 			propertyMap.forEach((descriptor,key) => {
 				const isSymbol = typeof key === 'symbol';
 				const keyStr = isSymbol ? `[${key.toString()}]` : key.toString();
@@ -4116,12 +4715,12 @@ function onGameApp() {
 					indentLevel++;
 					formatted += ' {\n' + '\t'.repeat(indentLevel);
 				} else if (char === '}') {
-					indentLevel = Math.max(0,indentLevel - 1);// Ensure the indentation level doesn't go below zero.
+					indentLevel = Math.max(0,indentLevel - 1);//Ensure the indentation level doesn't go below zero.
 					formatted += '\n' + '\t'.repeat(indentLevel) + '}';
 				} else if (char === ';') {
 					formatted += ';\n' + '\t'.repeat(indentLevel);
 				} else if (char === ',') {
-					formatted += ',';// Add a space after commas for better readability.
+					formatted += ',';//Add a space after commas for better readability.
 				} else {
 					formatted += char;
 				}
@@ -4285,7 +4884,7 @@ function onGameApp() {
 				if (children && children.length > 0) {
 					for (let i = 0; i < children.length; i++) {
 						let currentPath = parent ? (parent + "/" + nodeNameFixed) : nodeNameFixed;
-						traverse(children[i],currentPath);// 遞迴
+						traverse(children[i],currentPath);//遞迴
 					}
 				}
 			}
@@ -4321,7 +4920,7 @@ function onGameApp() {
 					const childFixedName = childName || (childClassName + "(C)");
 					if (childFixedName === targetName) {
 						foundChild = child;
-						break;// 找到這層的目標
+						break;//找到這層的目標
 					}
 				}
 				currentNode = foundChild;
@@ -4401,9 +5000,12 @@ function onGameApp() {
 			} else if (outerUrl.includes("nkh.dmmgames.com")) {
 				debugLog("lauguage: en");
 				_language = 2;
-			} else if (DMM_GAME_FRAME_ORIGINS.some(origin => outerUrl.startsWith(`${origin}/`))) {
+			} else if (outerUrl.includes("osapi.dmm.com")) {
 				debugLog("lauguage: jp");
 				_language = 0;
+			} else if (outerUrl.includes("osapi.games.dmm.com")) {
+				debugLog("lauguage: jp");
+				_language = 0
 			} else if (outerUrl.includes("kamihimeproject.net")) {
 				debugLog("lauguage: jp");
 				_language = 0;
@@ -4507,7 +5109,7 @@ function onGameApp() {
 								_battleStartInfo = null;
 							}
 						}
-						//戰鬥紀錄完成後,依介面的「傳輸」開關決定是否顯示
+						//戰鬥紀錄完成後,依介面的傳輸開關決定是否顯示
 						if (_logPacketsEnabled) debugLog(text);
 					} catch (error) {
 						console.error("flushRequestQueue:",error);
@@ -4943,7 +5545,7 @@ function onGameApp() {
 				const foundBasicElements = Object.keys(result.map).filter(k => k >= 0 && k <= 5).length;
 				if (foundBasicElements === 6 && result.defaultPartyId !== null) {
 					debugLog("All elements and default party mapped. Breaking early.");
-					break;// 全部找齊了,提早結束迴圈,省下後續的 API 請求時間！
+					break;//全部找齊了,提早結束迴圈,省下後續的 API 請求時間！
 				}
 			}
 		} catch (error) {
@@ -5311,7 +5913,7 @@ function onGameApp() {
 			}
 			//快速救援會被當外掛檢舉,勿用
 			//await speedRescueRaid();
-			// 共用 ROBOT PUBLIC 的關卡勾選與公開 Raid 篩選
+			//共用 ROBOT PUBLIC 的關卡勾選與公開 Raid 篩選
 			if (await joinPublicRaids(false,"freeMan")) return false;
 			if (_autonomousRobot !== "freeMan") return false;
 			if (_raidEventID === 0) {
@@ -5434,7 +6036,7 @@ function onGameApp() {
 	 * @description 檢查並建立每日/每週/RAID任務佇列
 	 */
 	async function refreshDailyQuests() {
-		_dailyQuests.length = 0;// 清空目前的任務佇列
+		_dailyQuests.length = 0;//清空目前的任務佇列
 		const missionApi = kh.createInstance("apiAMissions");
 		let elementQuestCount = 0;
 		let materialQuestCount = 0;
@@ -5509,7 +6111,7 @@ function onGameApp() {
 		}
 		//加入飾品任務
 		if (accessoryQuestCount > 0) {
-			// 建立這批任務時固定關卡，確保查詢的隊伍與實際進場關卡一致
+			//建立這批任務時固定關卡,確保查詢的隊伍與實際進場關卡一致
 			const accessoryQuestId = _dailyAccessoryQuestId;
 			const accessoryPrevInfo = await getQuestPrevious(accessoryQuestId,"accessory");
 			for (let i = 0; i < accessoryQuestCount; i++) {
@@ -5688,7 +6290,7 @@ function onGameApp() {
 						random_weight: Math.random()
 					};
 				})
-				.sort(/**掃蕩模式依敵人等級排序,其他模式優先選參戰人數較少的場次*/ (a,b) => {
+				.sort(/*掃蕩模式依敵人等級排序,其他模式優先選參戰人數較少的場次*/ (a,b) => {
 					if (_janitorMode) {
 						return a.enemy_level - b.enemy_level;//比較敵人等級,等級低的排前面
 					} else {
@@ -5732,6 +6334,7 @@ function onGameApp() {
 
 			await refillApBpIfNeeded();//BP確認
 			await settleUnverifiedBattles();//已完成關卡處裡
+			_unionBattleId = targetBattle.a_battle_id;
 			_unionLevel = targetBattle.enemy_level;
 			//發送關卡請求
 			const apiABattles = kh.createInstance("apiABattles");
@@ -5816,6 +6419,7 @@ function onGameApp() {
 				debugLog("no summon,give up");
 				return true;//放棄任務
 			}
+			_unionBattleId = targetBattle.a_battle_id;
 			_unionLevel = targetBattle.enemy_level;
 			//發送關卡請求
 			const apiABattles = kh.createInstance("apiABattles");
@@ -6024,7 +6628,7 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 依 MY RAID 的勾選，優先自開仍有挑戰次數的低等級關卡
+	 * @description 依 MY RAID 的勾選,優先自開仍有挑戰次數的低等級關卡
 	 * @returns {boolean} 放行程式繼續執行回傳true,否則回傳false
 	 */
 	async function robotMyRaidStart() {
@@ -6038,10 +6642,10 @@ function onGameApp() {
 			}
 			const quests = await fetchRaidQuests();
 			if (_autonomousRobot !== "myRaid") return true;
-			// 查詢期間若有修改，以最新勾選為準。首次啟動才需要建立預選清單
+			//查詢期間若有修改,以最新勾選為準,首次啟動才需要建立預選清單
 			const selection = readMyRaidSelection() ?? readMyRaidSelection(buildRaidOptions(quests));
 			const selected = new Set(selection?.map(raidElementLevelKey));
-			// 選單補列的雷、光 Lv.200 也必須由遊戲回傳實際可自開的關卡
+			//只自開已勾選、已開放且仍有挑戰次數的關卡
 			const questList = quests.filter(quest => quest.canStart && selected.has(raidElementLevelKey(quest)));
 			//檢查數量
 			if (questList.length === 0) {
@@ -6055,7 +6659,7 @@ function onGameApp() {
 			//選第一個
 			const firstRaid = questList[0];
 			const firstKey = raidElementLevelKey(firstRaid);
-			// 查詢支援幻獸或更換隊伍時可能改選。原關卡被取消時，重新依新清單挑選
+			//查詢支援幻獸或更換隊伍時可能改選,原關卡被取消時,重新依新清單挑選
 			function canStartMyRaid() {
 				if (_autonomousRobot !== "myRaid") return false;
 				if (readMyRaidSelection()?.some(pair => raidElementLevelKey(pair) === firstKey)) return true;
@@ -6080,7 +6684,7 @@ function onGameApp() {
 				}
 			}
 			//進入戰鬥
-			if (!await launchRaidBattle(currentQuest,canStartMyRaid) && !retrySelection) debugLog("botMyRaid fail");
+			if (!await launchRaidBattle(currentQuest,canStartMyRaid,firstRaid) && !retrySelection) debugLog("botMyRaid fail");
 			return false;
 		} catch (error) {
 			debugLog("robotMyRaidStart: " + error);
@@ -6129,7 +6733,7 @@ function onGameApp() {
 		}
 		_robotRescueRaidTimerId = null;
 	}
-	/** @description 讀取即時 Raid 資料。選單顯示所有關卡，自開時才檢查剩餘次數與開放狀態 */
+	/** @description 讀取即時 Raid 資料,選單顯示所有關卡,自開時才檢查剩餘次數與開放狀態 */
 	async function fetchRaidQuests() {
 		if (!_httpClient) throw new Error("遊戲連線尚未就緒");
 		_raidQuestsPromise ??= (async () => {
@@ -6143,9 +6747,9 @@ function onGameApp() {
 				if (!Number.isInteger(element) || !Array.isArray(group?.data)) continue;
 				for (const quest of group.data) {
 					const level = Number(quest?.raid_info?.enemy_level);
-					// Lv.0 是清單內的非戰鬥條目,不提供勾選
+					//Lv.0 是清單內的非戰鬥條目,不提供勾選
 					if (!Number.isSafeInteger(level) || level <= 0) continue;
-					// ID 僅供自開與轉換舊勾選，選單快取只存屬性、等級及提示文字
+					//編號供自開關卡及轉換舊版 PUBLIC 勾選使用，開場設定只看屬性與等級。
 					const id = Number(quest.quest_id);
 					const canStart = Number.isSafeInteger(id) && id > 0 && !quest.is_new &&
 						quest.is_opened !== false && Number(quest.limit_info?.remaining_challenge_count) > 0;
@@ -6156,14 +6760,14 @@ function onGameApp() {
 		})().finally(() => { _raidQuestsPromise = null; });
 		return _raidQuestsPromise;
 	}
-	/** @description 兩種模式共用可選的屬性與等級，各自初始化自己的勾選 */
+	/** @description 共用關卡選項。讀取開場設定時不建立或變更 PUBLIC、MY RAID 的勾選。 */
 	async function loadRaidCatalog(prefix) {
 		const quests = await fetchRaidQuests();
 		const catalog = buildRaidOptions(quests);
 		if (!catalog) throw new Error("沒有可勾選的 Raid 關卡");
 		if (prefix === "myRaid") {
 			readMyRaidSelection(catalog);
-		} else if (readPublicRaidSelection(quests) === null) {
+		} else if (prefix === "publicRaid" && readPublicRaidSelection(quests) === null) {
 			const selection = initialRaidSelection(catalog,_publicRaidEnemyLevelMin,_publicRaidEnemyLevelMax);
 			gameStorage.setValue("publicRaidElementLevels",selection);
 		}
@@ -6174,11 +6778,11 @@ function onGameApp() {
 		const catalogKey = prefix + "Catalog";
 		try {
 			const quests = await loadRaidCatalog(prefix);
-			gameStorage.setValue(catalogKey,{ requestId,quests });
+			gameStorage.setValue(catalogKey,{ requestId,version: RAID_CATALOG_VERSION,quests });
 		} catch (error) {
 			debugLog(`refreshRaidCatalog(${prefix}): ${error}`);
-			const quests = buildRaidOptions(gameStorage.getValue(catalogKey)?.quests);
-			gameStorage.setValue(catalogKey,{ requestId,quests,failed: true });
+			const quests = readRaidCatalog(gameStorage.getValue(catalogKey));
+			gameStorage.setValue(catalogKey,{ requestId,version: RAID_CATALOG_VERSION,quests,failed: true });
 		}
 	}
 	/** @description 首次搜尋時依舊設定建立勾選,已儲存的空清單表示停用公開 Raid */
@@ -6311,7 +6915,8 @@ function onGameApp() {
 	}
 	/** @description 以房間的敵方屬性與等級比對勾選,推薦隊伍屬性另有用途 */
 	function getBattleRaidKey(raid) {
-		return raidElementLevelKey({element: getRaidElement(raid.element_type),level: Number(raid.enemy_level)});
+		const pair = getRaidPair(raid.element_type,raid.enemy_level);
+		return pair && raidElementLevelKey(pair);
 	}
 	/**
 	 * @description 加入公開的RAID關卡,沒有選擇隊伍進場過的會發生錯誤
@@ -6327,7 +6932,7 @@ function onGameApp() {
 			let battleKind = "raid_request";
 			if (isEventRaids) battleKind = "in_session_event";
 			const raidRes = await _httpClient.get({url: `${kh.env.urlRoot}/a_battles`,json: {kind: battleKind}},"unblock");
-			// 房間清單回應後採用最新的勾選,查詢途中清空或換模式就結束搜尋
+			//房間清單回應後採用最新的勾選,查詢途中清空或換模式就結束搜尋
 			const selectedRaids = new Set(gameStorage.getValue("publicRaidElementLevels",[]).map(raidElementLevelKey));
 			if (_autonomousRobot !== robotMode || !selectedRaids.size) return false;
 			//數量檢查
@@ -6358,7 +6963,7 @@ function onGameApp() {
 			});
 			//數量檢查
 			if (filteredAndSortedRaids.length < 1) {return false;}
-			// 以實際房間的 quest_id 查詢前次隊伍與支援幻獸屬性
+			//以實際房間的 quest_id 查詢前次隊伍與支援幻獸屬性
 			const item = filteredAndSortedRaids[0];
 			const elementPrevInfo = await getQuestPrevious(item.quest_id,item.quest_type);
 			const previousPartyId = elementPrevInfo.prevPartyId;
@@ -6366,7 +6971,7 @@ function onGameApp() {
 			//取得支援幻獸
 			const supportSummonId = await getSupportSummonId(previousSummonElement);
 			if (!supportSummonId) {return false;}
-			// 查詢隊伍與幻獸期間可能取消勾選,送出加入前重新確認
+			//查詢隊伍與幻獸期間可能取消勾選,送出加入前重新確認
 			const raidKey = getBattleRaidKey(item);
 			if (_autonomousRobot !== robotMode ||
 				!gameStorage.getValue("publicRaidElementLevels",[]).some(pair => raidElementLevelKey(pair) === raidKey)) return false;
@@ -6381,6 +6986,7 @@ function onGameApp() {
 			//const is_own_raid = response.body.is_own_raid;
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
+			if (item.quest_type === "raid") rememberRaidPair(item.a_battle_id,item.element_type,item.enemy_level);
 			await navigateAndWaitForBattle(router,{
 				quest_type: item.quest_type,
 				a_battle_id: item.a_battle_id,
@@ -6431,6 +7037,7 @@ function onGameApp() {
 			}
 			//進入戰鬥畫面
 			const router = kh.createInstance("router");
+			if (item.quest_type === "raid") rememberRaidPair(item.a_battle_id,item.element_type,item.enemy_level);
 			await navigateAndWaitForBattle(router,{
 				quest_type: item.quest_type,
 				a_battle_id: item.a_battle_id,
@@ -6581,9 +7188,10 @@ function onGameApp() {
 	 * @description 依任務啟動戰鬥
 	 * @param {object} missionQuest - 任務物件
 	 * @param {() => boolean} [canStart] - 更換隊伍後、送出開戰請求前再次確認是否執行
+	 * @param {object} [raid] - MY RAID 選取的關卡，僅取敵方屬性與等級供開場使用
 	 * @returns {boolean} 進入關卡成功回傳true,否則回傳false
 	 */
-	async function launchRaidBattle(missionQuest,canStart) {
+	async function launchRaidBattle(missionQuest,canStart,raid) {
 		try {
 			const router = kh.createInstance("router");
 			const apiParties = kh.createInstance("apiAParties");
@@ -6603,6 +7211,7 @@ function onGameApp() {
 			const nextBattleId = responseBody.next_info.id;
 			const nextQuestId = responseBody.a_quest_id;
 			const isOwnRaid = (aQuestType === "raid");
+			if (isOwnRaid) rememberRaidPair(nextBattleId,raid?.element,raid?.level);
 			//清理關卡快取資訊
 			aQuestInfo.dispose();
 			//進入戰鬥畫面
@@ -6628,6 +7237,7 @@ function onGameApp() {
 		try {
 			if (!_battleStartInfo) return false;
 			const aQuestType = _battleStartInfo.json.type;
+			const startUrl = _battleStartInfo.url;
 			//選擇隊伍
 			const apiParties = kh.createInstance("apiAParties");
 			await apiParties.changeDeck(_battleStartInfo.json.a_party_id);
@@ -6640,7 +7250,7 @@ function onGameApp() {
 			_battleStartInfo.json.support_a_summon_id = supportSummonId;
 			//發送開始關卡請求
 			const response = await _httpClient.post({
-				url: kh.env.urlRoot + _battleStartInfo.url,
+				url: kh.env.urlRoot + startUrl,
 				json: _battleStartInfo.json
 			},"unblock");
 			const cannotProgressInfo = response?.body?.cannot_progress_info;
@@ -7813,7 +8423,7 @@ function onGameApp() {
 			link.download = `${fileName}.txt`;
 			link.style.display = "none";
 			document.body.appendChild(link);
-			link.click();// Trigger the download
+			link.click();//Trigger the download
 			document.body.removeChild(link);
 			URL.revokeObjectURL(link.href);
 			debugLog(`[Download Started] File saved as ${fileName}.txt`);
@@ -7881,6 +8491,10 @@ function onGameApp() {
 			} else if (outerUrl.includes("nkh.dmmgames.com")) {
 				exportData.player.from = "nutaku";
 			} else if (DMM_GAME_FRAME_ORIGINS.some(origin => outerUrl.startsWith(`${origin}/`))) {
+				exportData.player.from = "dmm";
+			} else if (outerUrl.includes("osapi.dmm.com")) {
+				exportData.player.from = "dmm";
+			} else if (outerUrl.includes("osapi.games.dmm.com")) {
 				exportData.player.from = "dmm";
 			} else if (outerUrl.includes("kamihimeproject.net")) {
 				exportData.player.from = "dmm";
@@ -8875,20 +9489,18 @@ function onGameApp() {
 		}
 	}
 	/**
-	 * @description 降低多人戰鬥中的功績顯示時間
+	 * @description 首次進入一般或活動 Raid 時,透過功績指令實例取得共用原型,套用功績分頁的四項時間
 	 */
 	async function battleRaidPointsDelay() {
 		try {
-			if (_raidPointsDelayOk) return;
+			//取得一次即可,後續面板變更會直接更新同一個原型,無須每次進場都建立指令實例
+			if (_raidPointsPrototype || !_animationDelays) return;
 			if (_questType === "raid" || _questType === "raid_event") {
 				const bcrrp = kh.createInstance("BattleCommandReceiveRaidPoints");
 				if (bcrrp) {
-					const bcrrpProto = Object.getPrototypeOf(bcrrp);
-					bcrrpProto.COMMAND_DURATION = 0;
-					bcrrpProto.FADE_IN_SPEED = 0.1;
-					bcrrpProto.FADE_OUT_SPEED = 0.1;
-					bcrrpProto.VISIBLE_DURATION = 100;
-					_raidPointsDelayOk = true;
+					_raidPointsPrototype = Object.getPrototypeOf(bcrrp);
+					//只補上先前尚未取得原型的功績設定,包含首次進入 Raid 之前已儲存的修改
+					applyAnimationDelays(true);
 					debugLog("hook BattleCommandReceiveRaidPoints ok");
 				} else {
 					debugLog("no BattleCommandReceiveRaidPoints!");
@@ -9259,9 +9871,10 @@ function onGameApp() {
 		try {
 			const autoButton = _battleWorld?.battleUI?.AutoButton;
 			if (!autoButton) return;
-			//取得當前狀態(0:手動,1:綠,2:紅)
-			const currentState = kh.createInstance("AutoScenarioStateHandler")?.getViewState()?.STATE;
-			if (currentState === undefined) return;
+			//與戰鬥監控讀取同一個 AUTO 狀態，避免新建的狀態處理器與畫面不一致。
+			const currentState = _battleWorld.autoScenarioHandler?._stateHandler?.getViewState?.()?.STATE ??
+				kh.createInstance("AutoScenarioStateHandler")?.getViewState()?.STATE;
+			if (![0,1,2].includes(currentState)) return;
 			//計算點擊次數
 			const clicksNeeded = (targetState - currentState + 3) % 3;
 			for (let i = 0; i < clicksNeeded; i++) {
@@ -9271,74 +9884,31 @@ function onGameApp() {
 			debugLog("setBattleAutoState: " + error);
 		}
 	}
+	/** @description PUBLIC、FREE MAN、救援碼與自開 Raid 都記下本場的敵方資料。場次編號只防止沿用上一場。 */
+	function rememberRaidPair(battleId,element,level) {
+		const pair = getRaidPair(element,level);
+		_raidBattlePair = battleId != null && pair ? { battleId: String(battleId),...pair } : null;
+	}
+	/** @description 手動進場、再次挑戰或重載時，依本場的關卡分類及敵人資料判定，不使用我方的推薦屬性。 */
+	function getBattleRaidPair(scene) {
+		const battleId = String(_battleId);
+		if (_raidBattlePair?.battleId === battleId) return _raidBattlePair;
+		const params = scene?._sceneNavigate?.getRouterParams?.() ?? scene?.routerParams;
+		const sameBattle = params?.a_battle_id == null || String(params.a_battle_id) === battleId;
+		const element = sameBattle ? getRaidElement(params?.quest_sub_category) : undefined;
+		return getRaidPair(element ?? _enemyElement,_enemyLevel);
+	}
 	/**
-	 * @description 依關卡選擇自動戰鬥類型,邏輯依人而定
+	 * @description 只在新戰鬥開場讀取一次目前平台的設定。維持原狀時不點 AUTO，遊戲中的手動切換也不會被覆蓋。
 	 */
-	async function battleAdjustAutoState() {
+	async function battleAdjustAutoState(scene) {
 		try {
-			switch (_questType) {
-				case "raid"://合作副本
-					if (_autonomousRobot === "freeMan") {
-						if (_enemyLevel < 90) {
-							await setBattleAutoState(1);//綠自動
-						} else if (_enemyLevel < 150) {
-							await setBattleAutoState(2);//紅自動
-						} else {
-							if (_autoAttackEnabled) {
-								await setBattleAutoState(0);//自定義自動
-							} else {
-								await setBattleAutoState(2);//紅自動
-							}
-						}
-					} else {
-						if (_enemyLevel < 90) {
-							await setBattleAutoState(1);//綠自動
-						} else if (_enemyLevel < 160) {
-							await setBattleAutoState(2);//紅自動
-						} else {
-							if (_autoAttackEnabled) {
-								await setBattleAutoState(0);//自定義自動
-							} else {
-								await setBattleAutoState(2);//紅自動
-							}
-						}
-					}
-					break;
-				case "event_raid": //活動副本
-					if (_enemyLevel < 110) {
-						await setBattleAutoState(1);//綠自動
-					} else {
-						await setBattleAutoState(2);//紅自動
-					}
-					break;
-				case "daily":
-					await setBattleAutoState(1);//綠自動
-					break;
-				case "accessory"://飾品
-					await setBattleAutoState(2);//紅自動
-					break;
-				case "main":
-					await setBattleAutoState(1);//綠自動
-					break;
-				case "event_union_seraph_raid"://煉獄主關卡
-					//臨時的蘿蔔條件
-					if (_unionLevel > 0) {
-						if (_unionLevel < 250) {
-							await setBattleAutoState(1);//綠自動
-						} else if (_autoAttackEnabled) {
-							await setBattleAutoState(0);//自定義自動
-						} else {
-							await setBattleAutoState(2);//紅自動
-						}
-					}
-					break;
-				case "event_union_throne_raid"://煉獄十字架
-					await setBattleAutoState(1);//綠自動
-					break;
-				case "solo":
-					if (_autoAttackEnabled) await setBattleAutoState(0);//自定義自動
-					break;
-			}
+			const raid = _questType === "raid" ? getBattleRaidPair(scene) : null;
+			const row = getBattleAutoModeRow(_questType,raid?.level ?? _enemyLevel,_unionLevel,raid?.element);
+			const mode = readBattleAutoMode(row,gameStorage.getValue("battleAutoModes"));
+			//自訂優先沿用原本的開關判斷。未開自動攻擊時，高等 Raid 改用紅自動，單人關卡維持原狀。
+			const target = mode ?? (_autoAttackEnabled ? 0 : row.state ?? -1);
+			if (target !== -1) await setBattleAutoState(target);
 		} catch(error) {
 			debugLog("battleAdjustAutoState: " + error);
 		}
@@ -9359,7 +9929,7 @@ function onGameApp() {
 			phantom: ["幻","ロキ","オク","洛基","歐柯"]
 		};
 		for (const [element,keywords] of Object.entries(ENEMY_ELEMENT_KEYWORDS)) {
-			// 只要符合其中一個關鍵字就回傳該屬性
+			//只要符合其中一個關鍵字就回傳該屬性
 			if (keywords.some(/*判斷敵人名稱是否包含這個屬性的關鍵字*/ keyword => enemyName.includes(keyword))) {
 				return element;
 			}
@@ -9372,31 +9942,30 @@ function onGameApp() {
 	function battleUpdateData(battleWorld) {
 		try {
 			const questInfo = kh.createInstance("questInfo");
-			let questElementStr = "";
-			if (questInfo) {
-				questElementStr = questInfo.getQuestSubCategory();
-			}
-			//回傳的屬性名稱
-			const VALID_ELEMENTS = new Set(["flame","water","wind","thunder","darkness","light","phantom"]);
-			_enemyElement = VALID_ELEMENTS.has(questElementStr) ? questElementStr : "";
-			//查詢所有敵人
-			if (Array.isArray(battleWorld.enemyList)) {
-				_enemyLevel = 0;
-				_enemyCount = battleWorld.enemyList.length;
-				for (const enemy of battleWorld.enemyList) {
-					if (enemy && enemy.id && enemy._avatarData) {
-						const avatar = enemy._avatarData;
-						//找出等級最高的敵人
-						if (avatar.level > _enemyLevel) {
-							_enemyLevel = avatar.level;
-						}
-						//依據敵人名稱關鍵字判定屬性
-						if (_enemyElement === "" && avatar.name) {
-							_enemyElement = getElementByEnemyName(avatar.name);
-						}
-					}
+			const infoBattleId = questInfo?.getBattleId?.();
+			const sameBattle = infoBattleId == null || String(infoBattleId) === String(_battleId);
+			const category = sameBattle ? getRaidElement(questInfo?.getQuestSubCategory?.()) : undefined;
+			const enemies = Array.isArray(battleWorld.enemyList) ? battleWorld.enemyList : [];
+			_enemyCount = enemies.length;
+			_enemyLevel = 0;
+			const elements = new Set();
+			for (const enemy of enemies) {
+				const avatar = enemy?._avatarData;
+				const level = Number(avatar?.level);
+				if (!Number.isSafeInteger(level) || level <= 0 || level < _enemyLevel) continue;
+				//以最高等級的敵人為準，避免先出現的小怪決定整場屬性。
+				if (level > _enemyLevel) {
+					_enemyLevel = level;
+					elements.clear();
 				}
+				if (category != null) continue;
+				const element = getRaidElement(enemy.elementType) ?? getRaidElement(avatar.element_type) ??
+					getRaidElement(getElementByEnemyName(avatar.name || ""));
+				if (element != null) elements.add(element);
 			}
+			//同級敵人屬性不一致時不猜測，交回等級區間。自動選敵仍使用原本的英文屬性名稱。
+			const element = category ?? (elements.size === 1 ? elements.values().next().value : undefined);
+			_enemyElement = [...RAID_ELEMENTS].find(([,code]) => code === element)?.[0] ?? element ?? "";
 			return true;
 		} catch(error) {
 			debugLog("battleUpdateData: " + error);
@@ -9515,7 +10084,7 @@ function onGameApp() {
 	 * @description 登記目標戰鬥後發起導航,等待新場景進場或逾時
 	 * @param {Object} router - 遊戲路由物件
 	 * @param {Object} params - 戰鬥路由參數,包含目標 a_battle_id
-	 * @param {number} [timeoutMs=29800] - 等待進場的期限（毫秒）
+	 * @param {number} [timeoutMs=29800] - 等待進場的期限(毫秒)
 	 * @returns {Promise<boolean>} 確認進場回傳 true,逾時回傳 false；導航錯誤由呼叫端處理
 	 */
 	async function navigateAndWaitForBattle(router,params,timeoutMs = 29_800) {
@@ -9554,6 +10123,7 @@ function onGameApp() {
 			const isNewBattle = _battleId !== battleId;
 			_battleId = battleId;
 			_questType = scene.getQuestType();
+			if (String(_unionBattleId) !== String(battleId)) _unionLevel = 0;
 			_battleWorld = battleWorld;
 			_currentSceneName = "battle";
 			_currentStage = battleWorld.stage._currentStage;
@@ -9582,16 +10152,20 @@ function onGameApp() {
 		try {
 			assertBattleLoopActive(loop);
 			if (_autoBattleModeEnabled) {
-				await battleAdjustAutoState();
+				await battleAdjustAutoState(loop.scene);
 				assertBattleLoopActive(loop);
 			}
 			if (_autoSummonEnabled) {
 				const autoState = battleWorld.autoScenarioHandler?._stateHandler?.getViewState?.()?.STATE ?? 0;
 				const job = battleWorld.characterList?.find(character => character?.isJob);
-				const useYorimitsuPlan = _autoAttackEnabled && autoState === 0 && job?.id === 40;
-				await battleAutoSummon(useYorimitsuPlan ?
-					summon => !isYorimitsuGaugeSummon(battleWorld,summon) : undefined);
-				assertBattleLoopActive(loop);
+				const customBattle = _autoAttackEnabled && autoState === 0;
+				//克麗奧佩脫拉先用 1 技,召喚交給自訂戰法排程,遊戲原生自動模式照常開場召喚
+				if (!(customBattle && job?.id === 48 && job.hp > 0)) {
+					const useYorimitsuPlan = customBattle && job?.id === 40;
+					await battleAutoSummon(useYorimitsuPlan ?
+						summon => !isYorimitsuGaugeSummon(battleWorld,summon) : undefined);
+					assertBattleLoopActive(loop);
+				}
 			}
 			if (_questType === "raid") {
 				await battleSendHelp(loop);
@@ -9661,7 +10235,7 @@ function onGameApp() {
 	 */
 	function startBattleLoop(scene,sceneInstanceId,battleWorld,shouldRunOpening) {
 		if (!isRunningBattleScene(scene,sceneInstanceId)) return;
-		// 同一場景只啟動一次,重複的開始事件也不能重啟已停止的迴圈
+		//同一場景只啟動一次,重複的開始事件也不能重啟已停止的迴圈
 		if (_battleLoop?.scene === scene && _battleLoop.sceneInstanceId === sceneInstanceId) return;
 		stopBattleLoop();
 		const openingState = shouldRunOpening ? "pending" : "done";
@@ -9744,7 +10318,7 @@ function onGameApp() {
 		if (attackReady) {
 			if (loop.openingState === "pending" && battleWorld.bufferedInputController?.getLength?.() === 0) {
 				loop.openingState = "running";
-				// 開場可能要等求援回覆,監控仍可處理 Next 與離場
+				//開場可能要等求援回覆,監控仍可處理 Next 與離場
 				void runBattleOpening(loop,battleWorld);
 				return;
 			}
@@ -9834,7 +10408,8 @@ function onGameApp() {
 		}
 	}
 	const SKILL_COLOR_PRIORITIES = {"green": 35,"yellow": 45,"blue": 55,"red": 65};
-	//{神姬ID: {技能索引: 優先級} }
+	//34、44 用於先啟動狀態,61～64 先於一般紅技,黑、白技沒有預設顏色順位,須逐招指定
+	//70、71 等同角色其他技能用過後再重置,80、81 則留到隊伍一般技能之後
 	const CHARACTER_SKILL_PRIORITIES = {
 		5052: { 0: 70 },//アトゥム
 		5072: { 2: 70 },//バアル[魔力解放]
@@ -9845,7 +10420,7 @@ function onGameApp() {
 		5195: { 2: 70 },//[報恩の神医]ブエル
 		5230: { 2: 70 },//[決意の護衛者]ラー
 		5236: { 2: 70 },//[薔薇の輪舞曲]ヴィシュヌ
-		5243: { 3: 44 },//[聖夜の約束]フレイヤ
+		5243: { 3: 34 },//[聖夜の約束]フレイヤ,四技先讓本回合技能全體化,含綠色一技
 		5248: { 2: 70 },//[百花繚乱の領袖]バアル
 		5249: { 3: 70 },//[夢見る怠惰]アマナー
 		5271: { 2: 70 },//ルー[神化覚醒]
@@ -9854,6 +10429,7 @@ function onGameApp() {
 		5300: { 2: 80 },//[贈愛の爛漫]シャイターン
 		5311: { 2: 70 },//[仔猫奮迅]キャスパリーグ
 		5314: { 3: 70 },//マリー＆ソフィア
+		5323: { 0: 70 },//[待春の憐花]フィア,先用二、三技,再以一技重置
 		5327: { 2: 70 },//呂布
 		5344: { 0: 70 },//[中秋の名兎]オシリス
 		5351: { 0: 70 },//[愛怨の魔女]ヘーラー
@@ -9867,48 +10443,77 @@ function onGameApp() {
 		5389: { 2: 80 },//[或る夏の一幕]ファレグ
 		5392: { 0: 70 },//玉泉日和子
 		5394: { 2: 70 },//羽田小鳩
+		5395: { 3: 80 },//[暁の救世姫]ロキ,等光屬紅技用過再重置
 		5396: { 1: 70 },//[ずっといっしょ]ヘル
 		5397: { 3: 70 },//[蒼雷の庇護者]ステュクス
 		5398: { 2: 70 },//[紅蓮継火]ヱレミア
 		5401: { 3: 70 },//[喫茶浪漫]アマナー
 		5406: { 1: 70 },//[青春の恋憧]フルーレティ
-		5410: { 1: 70 },//アンラ・マンユ[純想悪]
+		5410: { 1: 70,2: 61,3: 66 },//アンラ・マンユ[純想悪],先疊防禦下降,消耗反想後再結算四技
+		5411: { 3: 34 },//フレイ[反心想],先取得三連擊與兩次普攻
 		5415: { 0: 70 },//[燃える情念]ヘーラー
 		5417: { 3: 70 },//[惑溺のふわもふ]モイラ
+		5418: { 3: 44 },//プルフラス[反心想],重置召喚並強化普攻
+		5419: { 3: 44 },//ネフティス[反心想],火屬充能並提高一技使用次數
 		5423: { 2: 80 },//サーニャ
 		5424: { 0: 61,1: 61,2: 80,3: 71},//[麗衣の代理人]アモン
-		5426: { 3: 70 },//[輝炎の剣]オク
+		5426: { 1: 61,3: 70 },//[輝炎の剣]オク,先以二技降防,一技取得因子後可再用二技
 		5427: { 3: 70 },//[月華の舞巫女]アリサ
 		5428: { 2: 70 },//[光醒の現神]ヤマトタケル
 		5429: { 3: 70 },//[雷盟の刃]鈴鹿御前
 		5432: { 3: 80 },//受付嬢
-		5435: { 2: 80 },//アルテミス[反心想]
+		5435: { 2: 80,3: 66 },//アルテミス[反心想],紅技之後、重置之前結算反想
+		5436: { 3: 44 },//ディアナ[反心想],先啟動熊,讓其他技能取得追加效果
 		5441: { 0: 61,1: 61 },//[深潜の麗女]アデーレ
 		5442: { 1: 70 },//[光芒の滴り]エピメテウス
 		5444: { 0: 70 },//[波戯の愛霹]シャイターン
 		5447: { 2: 70,3: 70 },//[灼玉の祈り手]テオイコン
+		5450: { 3: 44 },//ディアボロス[心想昇華],召喚幻獸體並全隊充能
+		5451: { 3: 44 },//サタナキア[心想昇華],先覺醒再用即時普攻
 		5454: { 0: 61,3: 80 },//[神威明星]ルシファー
+		5455: { 1: 70 },//[叛天轟魔]サタン,開門前先打一次一技
 		5456: { 3: 70 },//[滾水の天使]ウリエル
 		5458: { 0: 70,2: 61,3: 81 },//[蒼秘の輝姫]鬼童丸
 		5459: { 3: 70 },//[省察の先に]茨木童子
 		5460: { 3: 80 },//[旻天の銀翼]シャット
 		5461: { 3: 70 },//[閃獣の絢服]チェンシー
+		5465: { 3: 44 },//ヒュプノス[心想昇華],先展開夢境
+		5466: { 3: 44 },//ポセイドン[心想昇華],風屬充能並強化自身 Burst
 		5471: { 0: 61 },//[正月福娘]フィア
 		5472: { 0: 61 },//[砂漠の湯あみ]ジェフティ
 		5473: { 3: 80 },//[雪宿の煌明]プロセルピナ
 		5476: { 3: 80 },//[春待ちの温もり]サマエル
+		5481: { 3: 64 },//ラジエル[心想昇華],先取得隊伍增益與敵方弱化,再連發攻擊
+		5482: { 3: 44 },//オク[心想昇華],先取得守護者因子並充能
 		5485: { 3: 70 },//[HELIX]アリサ
 		5486: { 0: 61 },//[HELIX]テトラ
 		5489: { 2: 70 },//[HELIX]バアル
 		5495: { 2: 70 },//[風華の祝砲]龍王
 		5496: { 3: 70 },//エレイン[契晶]
-		5504: { 2: 70 },//プロキオン
-		5505: { 2: 70 },//アルタイル
+		5497: { 3: 44 },//スプンタ・マンユ[至想善],提高本回合技能使用次數
+		5504: { 0: 70,2: 71 },//プロキオン,二技 → 切換 Act → 二技 → 三技縮短冷卻
+		5505: { 0: 70,2: 71 },//アルタイル,二技 → 切換 Act → 二技 → 三技縮短冷卻
 		5509: { 3: 70 },//レヴィ
-		5512: { 2: 81 },//エレミア[契晶]
+		5511: { 1: 61,3: 75 },//アデーレ[契晶],先降火耐,四技依本回合火屬紅技次數結算
+		5512: { 2: 81,3: 44 },//エレミア[契晶],依上回合技能次數強化自身與英靈
 		5515: { 3: 70 },//アルス
 		5516: { 3: 80 },//かぐや姫
 		5518: { 3: 70 },//[偶像の素顔]ディアボロス
+		5519: { 0: 60 },//シリウス,先用綠、藍技,切換 Act 重置兩技再打紅技
+		5520: { 0: 70 },//ベガ,先用二技,切換 Act 後可再用
+		5523: { 0: 61 },//測定ちゃん,光耐性下降排在一般紅技前
+		5524: { 0: 81,1: 80 },//[聖夜の申し子]ロキ,先降普攻耐性,二技縮短風隊冷卻,再用一技回縮二技
+		5525: { 1: 70 },//[わくわくクリスマス]ヘル,先降 Burst 耐性並打一次一技,再開門重置
+		5526: { 3: 44 },//アフィー[ソル／契晶],先用三技提高最大 HP,再結算四技的強化效果
+		5527: { 3: 44 },//パンドラ[契晶],開場先用契晶建立支援關係
+		6060: { 2: 70 },//ジェフティ
+		6100: { 2: 70 },//シトリー
+		6103: { 2: 70 },//アンダカ
+		6111: { 2: 70 },//ブエル
+		6130: { 1: 70 },//小嶺幸
+		6212: { 2: 70 },//[宵闇の統率者]閻魔
+		7065: { 1: 70 },//[魅惑の魔女]キルケー
+		7071: { 1: 70 },//[海浜の雷運]ダジボーグ
 		9002: { 1: 70 },//キュベレー[神想真化]
 		9004: { 2: 70,3: 71 },//バアル[神想真化]
 		9006: { 0: 61,3: 80 },//アモン[神想真化]
@@ -9931,6 +10536,8 @@ function onGameApp() {
 					return await processEdisonBattleTurn(turn);
 				case 46://項羽
 					return await processXiangYuBattleTurn(turn);
+				case 48://克麗奧佩脫拉
+					return await processCleopatraBattleTurn(turn);
 				case 50://貝多芬
 					return await processBeethovenBattleTurn(turn);
 				case 40://賴光
@@ -9963,7 +10570,7 @@ function onGameApp() {
 		const turnNumber = battleWorld.turn?.turnNumber;
 		const stage = battleWorld.stage?._currentStage;
 		const frontline = characterList.filter(character => character?.hp > 0);
-		//戰法固定使用項羽專武槍與第 4 格的專用 EX「神槍乱撃」
+		//戰法固定使用項羽專武槍與第 4 格的專用 EX神槍乱撃
 		const [first,second,third,ex] = battleWorld.characterAbilityList?.[jobIndex] ?? [];
 		//共享快照按施放回合保留,換回合或階段時,清除待確認與暫緩施放的紀錄
 		const plan = loop.xiangYu ??= { shared: null };
@@ -10040,7 +10647,6 @@ function onGameApp() {
 						gauge: member.burst ?? member._avatarData?.burst })) };
 			}
 		});
-
 		/** @description 從原生角色狀態讀取士魂,角色狀態未載入時,保留未知 */
 		function readSpirits() {
 			const member = battleWorld.battleStatus?._partyMembers?.[jobIndex];
@@ -10060,7 +10666,6 @@ function onGameApp() {
 			const level = Number(active.level ?? latest?.level ?? NaN);
 			return Number.isInteger(level) && level >= 0 ? Math.min(10,level) : null;
 		}
-
 		/** @description 用個別角色的最大 HP 和護盾估算 1 技支付後的血線 */
 		function canPaySpiritCost(character,hpFloor) {
 			const maxHp = character.maxHp ?? character._avatarData?.hpmax ?? character.hpmax;
@@ -10070,7 +10675,6 @@ function onGameApp() {
 			const cost = Math.max(0,Math.floor(maxHp / 4) - (Number.isFinite(shield) ? Math.max(0,shield) : 0));
 			return character.hp - cost >= maxHp * hpFloor;
 		}
-
 		/** @description 依站位估算已知槽量的接力,另記錄項羽本人能否發動 */
 		function countBurst(addGauge = () => 0) {
 			let count = 0;
@@ -10085,19 +10689,16 @@ function onGameApp() {
 			}
 			return { count,jobReady };
 		}
-
 		/** @description 判斷加槽能否增加 Burst 人數並接起所需人數,或讓項羽本人發動以縮短 3 技冷卻 */
 		function improvesBurst(projected) {
 			//一般以三人為門檻,前排少於三人時,以存活人數為準
 			return projected.count > currentBurst.count && (projected.count >= Math.min(3,frontline.length) ||
 				projected.jobReady && !currentBurst.jobReady && thirdCooldown >= 2);
 		}
-
 		/** @description 按角色位置及從零起算的技能索引讀取原生剩餘冷卻 */
 		function remainingCooldown(index,position = jobIndex) {
 			return battleWorld.battleStatus?._abilityTurns?.[position]?.[index];
 		}
-
 		/** @description 用實際士魂、冷卻或槽量變化確認上一招,成功的 3 技才紀錄共享 */
 		function confirmPreviousSkill() {
 			const previous = plan.pending;
@@ -10126,7 +10727,6 @@ function onGameApp() {
 				plan.deferred.delete(ex);
 			}
 		}
-
 		/** @description 提前安排能救血、補起 Burst 接力或刷回 EX 的隊友技能 */
 		function pickSupport(shouldHeal,needsCleanse,canShare,findAbilityTarget) {
 			let best;
@@ -10135,14 +10735,14 @@ function onGameApp() {
 				for (const skill of battleWorld.characterAbilityList?.[character.index] ?? []) {
 					if (!isSkillReady(skill) || plan.deferred.has(skill)) continue;
 					const data = skill._abilityData;
-					if (data.party_member_selectable && findAbilityTarget(character.index,data.party_member_selectable_type) < 0) continue;
+					if (data.party_member_selectable && !findAbilityTarget(character,skill)) continue;
 					//エレイン［契晶］4 技會減少英靈冷卻一回合,項羽原槽達 50 時,加槽後能觸發全隊充槽及回復
 					const elaine = character.id === 5496 && skill._index === 3;
 					const description = String(data.description ?? "").normalize("NFKC");
 					const teamHeal = data.color === "green" && /味方全体|我方全[體体]|全體隊友|all allies|entire party/i.test(description) &&
 						/(?:HP.{0,8}(?:回復|恢復|恢复)|(?:回復|恢復|恢复|restore|recover).{0,14}HP)/i.test(description);
 					const elaineCanHeal = elaine && (job.burst ?? job._avatarData?.burst) >= 50;
-					const effect = getHimeBurstGaugeEffect(character,skill);
+					const effect = getHimeBurstGaugeEffect(character,skill,job);
 					let priority = 99;
 					//先處理 1 技前的急救,再看解異常、把 EX 最後一回合刷掉,或用已知充槽效果接起 Burst
 					if (shouldHeal && (teamHeal || data.party_member_selectable_type === "heal" || elaineCanHeal)) priority = 6;
@@ -10150,8 +10750,8 @@ function onGameApp() {
 					else if (elaine && canShare && remainingCooldown(3) === 1) priority = 14;
 					else if (elaineCanHeal && improvesBurst(countBurst(() => 100))) priority = 18;
 					else if (!data.party_member_selectable && effect?.amount > 0 &&
-						(effect.scope === "party" || effect.scope === "self") &&
-						improvesBurst(countBurst(member => effect.scope === "party" || member === character ? effect.amount : 0))) {
+						effect.scope !== "ally" &&
+						improvesBurst(countBurst(member => receivesHimeGauge(member,character,effect) ? effect.amount : 0))) {
 						priority = 18;
 					}
 					if (priority < (best?.priority ?? 99)) best = { character,skill,priority };
@@ -10299,7 +10899,6 @@ function onGameApp() {
 				}
 			}
 		});
-
 		/** @description 按已確認的狀態 ID 讀層數,支援遊戲原生的巢狀狀態 */
 		function readMusicState() {
 			const rawEffects = battleWorld.battleStatus?._partyMembers?.[jobIndex]?.status_effects;
@@ -10326,7 +10925,6 @@ function onGameApp() {
 				}));
 			}
 		}
-
 		/** @description 收集能湊音的隊友技能與 3 技可縮短的實際剩餘冷卻 */
 		function readTeamSkills(scores,findAbilityTarget) {
 			const ready = [];
@@ -10347,8 +10945,7 @@ function onGameApp() {
 					const data = skill?._abilityData;
 					if (!colors.includes(data?.color) || data.is_banned || data.is_condition_satisfy === false) continue;
 					const priority = getSkillPriority(character,skill);
-					if (priority === 99 || data.party_member_selectable &&
-						findAbilityTarget(index,data.party_member_selectable_type) < 0) continue;
+					if (priority === 99 || (data.party_member_selectable && !findAbilityTarget(character,skill))) continue;
 					const color = data.color;
 					if (isSkillReady(skill)) {
 						//個人減冷卻技能等自己順位較前的技能先用完
@@ -10368,11 +10965,273 @@ function onGameApp() {
 			return { ready: usable,cooling,unknownCooldown,lowestHp };
 		}
 	}
+	//能縮短克麗奧佩脫拉 1 技的神姬與技能索引(從 0 起算),發動條件仍由遊戲判斷
+	const CLEOPATRA_REDUCER_SLOTS = {
+		5052: 0,6060: 2,5134: 0,//アトゥム、ジェフティ、風アトゥム(需矢束),單體指定英靈
+		5370: 2,5442: 1,5496: 3,//水、光エピメテウス、エレイン[契晶],效果包含英靈
+		5432: 3,5476: 3,5524: 1,5516: 3,5473: 3//受付嬢、火サマエル、風ロキ、かぐや姫、光プロセルピナ
+	};
+	/**
+	 * @description 克麗奧佩脫拉,預設全隊同屬性、裝備專武且第 4 格為專用 EX
+	 * 同一個遊戲回合可多次進入這裡,每次至多送出一招,1 技只要就緒且有合適對象就排第一
+	 * 例如開場零燈、隊員充足且無人遇險時,可依序施放 1 技 (A) → 3 技 → 1 技 (B) → EX → 1 技 (C)
+	 * 每次減冷卻後重新讀取技能與隊伍狀態,隊友仍能縮短冷卻時,也可接回 1 技
+	 */
+	function processCleopatraBattleTurn(turn) {
+		const { loop,battleWorld,characterList,jobIndex } = turn;
+		const job = characterList[jobIndex];
+		if (!(job?.hp > 0)) return processGeneralBattleTurn(turn);
+
+		//煙絆之燈取自英靈的效果 13705,隊友實際陣亡或神傷觸發才會累積,施放 1 技時不自行加燈
+		//煙之加護看隊友身上有無效果 13709,帶煙者在回合末可能退場,若靠不屈存活,實際燈數就可能低於預估
+		const LIGHT_ID = 13705;
+		const SMOKE_ID = 13709;
+		const turnNumber = battleWorld.turn?.turnNumber;
+		const stage = battleWorld.stage?._currentStage;
+		const abilities = battleWorld.characterAbilityList ?? [];
+		const [first,,third,ex] = abilities[jobIndex] ?? [];
+		const frontline = characterList.filter(member => member?.hp > 0);
+		//僅採用遊戲回報的層數,限制在 0～10,讀不到時先按零燈規劃
+		const lights = Math.min(10,Math.max(0,Number(readEffect(job,LIGHT_ID)?.level) || 0));
+
+		//同一回合、同一階段共用施放紀錄,換回合或階段時清空,再以當下的遊戲狀態為準
+		//waiting 按施技者 ID 和技能索引記錄待確認的招式,pending 只記上一招,控制是否多等一次更新
+		//marked 按角色 ID 記錄本回合可能退場的人,避免換人後把原本的標記套到同一位置的替補
+		if (!loop.cleopatra || loop.cleopatra.turnNumber !== turnNumber || loop.cleopatra.stage !== stage) {
+			loop.cleopatra = { turnNumber,stage,waiting: new Map(),marked: new Set() };
+		}
+		const plan = loop.cleopatra;
+		//原生 execute 可能自行處理失敗,呼叫結束仍須確認技能有進入冷卻,換人或技能消失則清除舊紀錄
+		for (const [key,attempt] of plan.waiting) {
+			const { caster,index,target } = attempt;
+			const current = abilities[caster.index]?.[index];
+			if (characterList[caster.index]?.id !== caster.id || !current) {
+				plan.waiting.delete(key);
+			} else if (isCooling(caster,current)) {
+				//已看到 1 技進入冷卻,即使 13709 尚未同步也先避開同一人,等遊戲回報就緒才可再放
+				if (caster.isJob && index === 0 && target) plan.marked.add(target.id);
+				if (caster.id === 5473 && index === 3) plan.marked.add(caster.id);//自身破滅也占一次退場
+				plan.waiting.delete(key);
+			}
+		}
+		//若 1 技被禁用或發動條件明確不符,即使縮短冷卻也無法接招
+		const firstCooling = isCooling(job,first) && !first._abilityData?.is_banned &&
+			first._abilityData?.is_condition_satisfy !== false;
+		const previous = plan.pending;
+		plan.pending = null;
+		//エレイン的 4 技消耗契晶且自身冷卻為 0,改以英靈 1 技確實重置作為下一次施放的依據
+		if (previous?.resetFirst && previous.id === 5496 && canUse(job,first)) plan.waiting.delete(previous.key);
+		//送招後狀態仍未變,先讓監控多等一輪,之後僅略過未確認的招式,不讓整場戰鬥停住
+		if (previous && (plan.waiting.has(previous.key) || previous.resetFirst && firstCooling)) return;
+		//markedCount 只估算可能退場的人數,即使 lights + markedCount 達標,仍以 lights 判斷當前技能效果
+		const markedCount = frontline.filter(hasSmoke).length;
+		const firstReady = canUse(job,first);
+		//任一存活前排的 HP 降到 40% 以下(含),或存活敵人滿珠時,提早施放弱化與減傷技能
+		const danger = frontline.some(member => member.hp <= (member.maxHp ?? member._avatarData?.hpmax) * 0.4) ||
+			battleWorld.enemyStatusBarList?.some((bar,i) => {
+				const max = bar?.getMaxChargeTurnDots?.();
+				return battleWorld.enemyList?.[i]?.hp > 0 && max > 0 && bar.getActiveChargeTurnDots?.() >= max;
+			});
+		//專武 Burst 可縮短英靈技能冷卻,本人不能 Burst 時保留原本的三人接力及缺員判斷
+		const burstOnAttack = !isCharacterBurstBanned(job) && (job.burst ?? job._avatarData?.burst) >= 100 ? true : undefined;
+
+		return processGeneralBattleTurn(turn,{
+			burstOnAttack,
+			/**
+			 * @description 共用流程會先檢查幻獸,有合法的 1 技目標,且 1 技就緒或有招式能縮短冷卻時,先暫緩召喚
+			 * 連招結束或找不到合法目標時放行,交給共用流程選擇可用幻獸
+			 */
+			canSummon(_summon,findAbilityTarget) {
+				if (!(firstReady || firstCooling) || !findAbilityTarget(job,first)) return true;
+				if (firstReady || canUse(job,ex) || canUse(job,third) && canAim(job,third)) return false;
+				return !frontline.some(member => {
+					const skill = abilities[member.index]?.[CLEOPATRA_REDUCER_SLOTS[member.id]];
+					return canUse(member,skill) && allowReducer(member) && canAim(member,skill);
+				});
+				/** @description 需要指定隊友的減冷卻技能必須有合法對象,無需選人的全體技可直接列入考慮 */
+				function canAim(caster,skill) {
+					return !(skill.isPartyMemberSelectable?.() ?? skill._abilityData.party_member_selectable) ||
+						!!findAbilityTarget(caster,skill);
+				}
+			},
+			/**
+			 * @description 共用選人流程已排除陣亡者與 getNotSelectableMembers() 禁選的角色,實際送招前會再選一次
+			 * 1 技交給專用選人規則,單體減冷卻固定給英靈,英靈被禁選就回傳 null,避免浪費在其他人身上
+			 * 未指定規則的技能回傳 undefined,沿用共用流程的補血或增益選人方式
+			 */
+			selectLivingTarget(caster,skill,eligible) {
+				if (caster.isJob && skill._index === 0) return findSmokeTarget(eligible);
+				//若 3 技在該版本仍需選單體,也要讓滿血的英靈吃到減冷卻
+				if (caster.isJob && skill._index === 2 || isReducer(caster,skill)) {
+					return eligible.find(member => member.isJob && member.id === job.id) ?? null;
+				}
+			},
+			/**
+			 * @description 為這次決策建立技能排序規則,順位值越小越早施放,99 代表本次不加入佇列
+			 * 共用流程只執行第一個可行動作,因此每次 1 技恢復就緒,都有機會插在下一招減冷卻之前
+			 */
+			prepareSkillPriority(_needRecover,findAbilityTarget) {
+				//canRepeat 表示 1 技在冷卻中且目前仍有可選的隊友,真正重放前還需確認技能就緒並重新選人
+				const canRepeat = firstCooling && findAbilityTarget(job,first) != null;
+				//2 技從三燈起追加四種持續傷害與神傷,若未遇險且預計回合末可達三燈,優先保留這招
+				//例如目前兩燈、一人帶煙,先等下回合確認燈數,若敵人滿珠,則立即利用 2 技的必中弱化
+				const holdSecond = !danger && lights < 3 && lights + markedCount >= 3;
+				//不需保留時,已達三燈、遇險或無法接回 1 技就排 8,其餘排 85,等連招後重新估算退場人數
+				const secondPriority = holdSecond ? 99 : lights >= 3 || danger || !canRepeat ? 8 : 85;
+				//jobCooling 排除已由 canRepeat 評估的 1 技,teamCooling 另計存活隊友的冷卻
+				const jobCooling = abilities[jobIndex]?.some(skill => skill && skill !== first && isCooling(job,skill));
+				const teamCooling = jobCooling || frontline.some(member => !member.isJob &&
+					abilities[member.index]?.some(skill => isCooling(member,skill)));
+				//3 技補血、減傷 40% 並縮短全隊冷卻 1 回合,三燈起追加防禦,十燈時可回滿全隊 HP並提升特殊攻擊
+				//能接回 1 技、遇險或已滿十燈時排 12,其他情況只在隊中還有其他技能冷卻時排 78
+				const thirdPriority = canRepeat || danger || lights >= 10 ? 12 : teamCooling ? 78 : 99;
+				//專用 EX 未滿五燈只縮短自身冷卻 1 回合,能接回 1 技才排 14
+				//五燈起全隊冷卻縮短 2 回合,若能接回 1 技或隊中還有其他技能冷卻,就排 79,讓隊友先用一般技能
+				const exPriority = lights >= 5 && (canRepeat || teamCooling) ? 79 : canRepeat ? 14 : 99;
+				//陣列依序對應 1、2、3 技及專用 EX,1 技固定排 1,若無合法對象,共用流程會改試下一招
+				const priorities = [1,secondPriority,thirdPriority,exPriority];
+				//逐招調整共用流程提供的順位,只有英靈、指定的準備技能和減冷卻技能套用專屬規則
+				return (caster,skill,priority) => {
+					const index = skill._index;
+					if (caster.isJob) return canUse(caster,skill) ? priorities[index] ?? priority : 99;
+					//水ニャルラトホテプ、フルーレティ可先掛神傷,無須等英靈累積三燈
+					if (isSetupSkill(caster,index)) {
+						if (!canUse(caster,skill)) return 99;
+						//風アトゥム先用 2 技補箭,再用 1 技指向英靈,避免 3 技先消耗矢束
+						if (caster.id === 5134) return canRepeat ? 15 : priority;
+						return 9;
+					}
+					if (!isReducer(caster,skill)) return priority;
+					if (!canUse(caster,skill) || !allowReducer(caster)) return 99;
+					//英靈沒有可縮短的冷卻時,保留單體減冷卻及需要消耗契晶的招式
+					if (!canRepeat && !jobCooling && [5052,6060,5134,5496].includes(caster.id)) return 99;
+					//能接回 1 技且未滿五燈時排 16,其餘排 80,讓五燈以上的全隊 EX 有機會先施放
+					//風アトゥム例外,只要能接回 1 技就排 16,緊接在順位 15 的補箭之後
+					return canRepeat && (lights < 5 || caster.id === 5134) ? 16 : 80;
+				};
+			},
+			/**
+			 * @description 共用流程確定施技者和目標後、送出請求前記下本次嘗試,此時尚未確認成功
+			 * resetFirst 記錄送出減冷卻技能時 1 技是否仍在冷卻,供下一次監控確認是否恢復就緒
+			 */
+			onSkillAttempt(caster,index,target) {
+				const reducer = caster.isJob ? index === 2 || index === 3 : CLEOPATRA_REDUCER_SLOTS[caster.id] === index;
+				if (caster.isJob || reducer || isSetupSkill(caster,index)) {
+					const key = caster.id + ":" + index;
+					plan.waiting.set(key,{ caster,index,target });
+					plan.pending = { key,id: caster.id,resetFirst: firstCooling && reducer };
+				}
+			}
+		});
+		/**
+		 * @description 依站位讀取 status_effects,每個項目若是陣列就取最後一筆,並把效果 ID 轉成數字比對
+		 * 13705 要讀取 level,找不到效果或缺少層數時改查追蹤器
+		 * 13709 只判斷有無,僅在角色狀態清單尚未載入時查追蹤器,避免把已移除的加護算回來
+		 */
+		function readEffect(member,id) {
+			const statuses = battleWorld.battleStatus?._partyMembers?.[member.index]?.status_effects;
+			for (const entry of Object.values(statuses ?? {})) {
+				const effect = Array.isArray(entry) ? entry.at(-1) : entry;
+				if (Number(effect?.id) === id && (id !== LIGHT_ID || effect.level != null)) return effect;
+			}
+			if (statuses != null && id === SMOKE_ID) return null;
+			const tracker = battleWorld.statusEffectList?.[id];
+			const tracked = tracker?.getCooldownInfoCharacter?.(member.index) ?? tracker?._characters?.[member.index];
+			return tracked?.at(-1);
+		}
+		/**
+		 * @description 判斷選人及估算退場時是否要把這名隊員當作已帶煙
+		 * 除了 13709,也納入已確認 1 技進入冷卻但狀態尚未同步的對象,以及 5473 自身破滅的退場風險
+		 */
+		function hasSmoke(member) {
+			return plan.marked.has(member.id) || !!readEffect(member,SMOKE_ID);
+		}
+		/** @description 技能回報尚未就緒,或該站位及技能格的剩餘冷卻大於零,任一成立就先視為冷卻中 */
+		function isCooling(caster,skill) {
+			return !!skill && (skill._abilityData?.ready === false ||
+				battleWorld.battleStatus?._abilityTurns?.[caster.index]?.[skill._index] > 0);
+		}
+		/** @description 同時檢查原生就緒、禁用及發動條件,再排除仍在冷卻或已送出但尚未確認的同一招 */
+		function canUse(caster,skill) {
+			return isSkillReady(skill) && !isCooling(caster,skill) && !plan.waiting.has(caster.id + ":" + skill._index);
+		}
+		/** @description 辨認隊友的準備技能,5386 的 3 技、9016 的 2 技可附加神傷,5134 的 2 技可補充矢束 */
+		function isSetupSkill(caster,index) {
+			return (caster.id === 5386 && index === 2) || (caster.id === 9016 && index === 1) ||
+				(caster.id === 5134 && index === 1);
+		}
+		/** @description 依神姬 ID 和從 0 起算的技能索引比對減冷卻清單,英靈的 3 技與 EX 另行排序 */
+		function isReducer(caster,skill) {
+			return !caster.isJob && CLEOPATRA_REDUCER_SLOTS[caster.id] === skill._index;
+		}
+		/** @description 檢查減冷卻技能的附帶效果,避免阻止預期的退場,或讓退場人數超過隊伍能承受的範圍 */
+		function allowReducer(caster) {
+			//かぐや姫會給全隊不屈,未滿十燈且有人預計退場時,只有遇險才優先保命
+			if (caster.id === 5516) return lights >= 10 || danger || !markedCount;
+			//光プロセルピナ會給自己破滅,若她已算入預計退場者,無須再扣一次,否則先檢查能否多退一人
+			if (caster.id === 5473) return hasSmoke(caster) || canMarkAnother();
+			return true;
+		}
+		/** @description 陣亡名單中要有具備角色 ID 的紀錄,才把 1 技的隨機復活列入考量 */
+		function hasFallen() {
+			return battleWorld.fallenList?.some(member => member?.id != null);
+		}
+		/** @description 判斷本次能否再讓一名隊友承擔退場風險,只計入現有隊員,尚未發生的復活不算在內 */
+		function canMarkAnother() {
+			//後備空位可能是 {},有效後備則可能只有 ID 而沒有 HP,排除英靈、陣亡紀錄及已知 HP 為零者
+			const reserves = (battleWorld.subList ?? []).filter(member => member?.id != null && !member.isJob &&
+				!member.hasFallen && !member.has_fallen && (member.hp == null || member.hp > 0));
+			//實際送招前可能剛完成替補或復活,重新核對前排與帶煙人數
+			const alive = battleWorld.characterList.filter(member => member?.hp > 0);
+			const marked = alive.filter(hasSmoke).length;
+			//safe 是這次新增標記前,扣除預計退場者後還能出戰的總人數,包含英靈與有效後備
+			const safe = alive.length - marked + reserves.length;
+			//safe 至少 4 人可再標記一人,剛好 3 人時,必須尚無人被標記,或已有陣亡者可救
+			//剩 2 人以下就不再新增標記,避免連最後一名隊友都退場
+			return safe > 3 || safe === 3 && (!marked || hasFallen());
+		}
+		/**
+		 * @description 1 技指定存活神姬,隨機復活由遊戲另外處理,即使全員滿血、無人陣亡,也能先放 1 技
+		 * 優先讓不同隊友取得煙之加護,增加回合末累積燈數的機會,需要救人時才考慮重選
+		 */
+		function findSmokeTarget(eligible) {
+			const allies = eligible.filter(member => !member.isJob && member.id != null);
+			const fresh = allies.filter(member => !hasSmoke(member));
+			//沒有新對象、退場保護不允許,或滿十燈且已有人預計退場,就停止新增標記
+			//此時只有在有人陣亡且能重選帶煙隊友時,才對第一個符合者施放以觸發復活,否則回傳 null 略過
+			if (!fresh.length || !canMarkAnother() || lights >= 10 && battleWorld.characterList.some(member => member?.hp > 0 && hasSmoke(member))) {
+				return hasFallen() ? allies.find(hasSmoke) ?? null : null;
+			}
+			//只對尚未帶煙的候選人評分,分數由高到低排列,同分時沿用前排順序
+			return fresh.sort((a,b) => targetScore(b) - targetScore(a))[0];
+		}
+		/** @description 比較每個 1 技候選人的退場效益、對隊伍的支援價值、可接力 Burst 的人數及補血效益 */
+		function targetScore(member) {
+			let score = 0;
+			//未滿十燈時,5378 風フレイヤ、5338 貞德、5259 闇及 5473 光プロセルピナ因退場或自動復活收益加 20 分
+			//這裡按角色 ID 估計收益,沒有追蹤戰鬥中限用一次的被動是否已觸發
+			if (lights < 10 && [5378,5338,5259,5473].includes(member.id)) score += 20;
+			//減冷卻或可附加神傷的隊友扣 10 分,盡量留在場上支援,仍可在其他人選不足時接受 1 技
+			if (CLEOPATRA_REDUCER_SLOTS[member.id] != null || [5386,9016].includes(member.id)) score -= 10;
+			//光プロセルピナ的 4 技自帶破滅,能自行退場時將煙留給其他人
+			if (member.id === 5473 && canUse(member,abilities[member.index]?.[3])) score -= 30;
+			//假設候選人獲得 1 技的 100 點 Burst 槽,依前排順序試算,每人發動後可替後續角色補 10 點
+			//被禁止 Burst 的角色即使吃到 1 技也不計入,這裡只評估選人效益,不改變實際槽量
+			let count = 0;
+			for (const ally of frontline) {
+				if (isCharacterBurstBanned(ally)) continue;
+				if (ally === member || (ally.burst ?? ally._avatarData?.burst) >= 100 - count * 10) count++;
+			}
+			//每多一人能 Burst 加 2 分,最後加上缺血比例,讓其他條件相同時優先補滿傷勢較重的角色
+			const maxHp = member.maxHp ?? member._avatarData?.hpmax;
+			return score + count * 2 + (maxHp > 0 ? 1 - member.hp / maxHp : 0);
+		}
+	}
 	/**
 	 * @description 依裝備、技能、道具及戰況選擇本輪動作,並套用英靈專屬的優先級
 	 */
 	async function processGeneralBattleTurn(turn,{
-		soulSkillPriorities,prepareSkillPriority,burstOnAttack,canSummon,onSkillAttempt
+		soulSkillPriorities,prepareSkillPriority,burstOnAttack,canSummon,onSkillAttempt,selectLivingTarget
 	} = {}) {
 		const { loop,battleWorld,characterList,jobIndex } = turn;
 		const queuedAbilities = [];
@@ -10398,7 +11257,7 @@ function onGameApp() {
 
 			//簡易版,使用第一個能用的幻獸
 			const targetSummon = summonList.find(/* 找出召喚面板中第一隻可用的幻獸*/ summon =>
-				summon.isUsable() && (!canSummon || canSummon(summon)));
+				summon.isUsable() && (!canSummon || canSummon(summon,findAbilityTarget)));
 			//招喚幻獸
 			if (targetSummon) {
 				try {
@@ -10463,8 +11322,6 @@ function onGameApp() {
 					type: "skill",
 					characterIndex: i,
 					abilityIndex: skillIdx,
-					isSelectable: abilityData.party_member_selectable ?? false,
-					selectableType: abilityData.party_member_selectable_type ?? null,
 					priority
 				});
 			}
@@ -10512,7 +11369,6 @@ function onGameApp() {
 		 */
 		async function executePrioritizedAbilities() {
 			try {
-				const characterList = battleWorld.characterList;
 				const attackTargetPos = await battleWorld.getTarget();
 				assertBattleLoopActive(loop);
 
@@ -10534,31 +11390,20 @@ function onGameApp() {
 						}
 					}
 					//技能施放
-					const character = characterList[abilityItem.characterIndex];
+					const character = battleWorld.characterList[abilityItem.characterIndex];
 					const abilityPos = abilityItem.abilityIndex;
+					//取得敵方目標後再讀取本次技能,避免沿用排序時的選人設定與禁止名單
+					const skill = battleWorld.characterAbilityList?.[abilityItem.characterIndex]?.[abilityPos];
+					if (!(character?.hp > 0) || !isSkillReady(skill)) continue;
 					let targetChara = null;
-					if (abilityItem.isSelectable) {
-						//取得技能指定目標
-						let targetIndex = findAbilityTarget(abilityItem.characterIndex,abilityItem.selectableType);
-						//孔明1技不可指定自己
-						if (character.isJob && character.id === 41 && abilityPos === 0) {
-							if (targetIndex === abilityItem.characterIndex) {
-								targetIndex = -1;
-							}
-						}
-						//克麗奧佩脫拉1技不可指定自己
-						if (character.isJob && character.id === 48 && abilityPos === 0) {
-							if (targetIndex === abilityItem.characterIndex) {
-								targetIndex = -1;
-							}
-						}
-						//其他特殊指定的技能寫在這
-						if (targetIndex === -1) continue;
-						targetChara = characterList[targetIndex];//取得目標角色
+					if (skill.isPartyMemberSelectable?.() ?? skill._abilityData.party_member_selectable) {
+						targetChara = findAbilityTarget(character,skill);
+						//沒有合法對象就改試下一招,不送出空目標,也不記錄為已嘗試
+						if (!targetChara) continue;
 					}
 					try {
 						//排入駐列施放技能
-						onSkillAttempt?.(character,abilityPos);
+						onSkillAttempt?.(character,abilityPos,targetChara);
 						const bufferedInput = kh.createInstance("AbilityBufferedInput",[character,abilityPos,attackTargetPos,targetChara]);
 						await bufferedInput.execute();
 						//不排入駐列直接施放技能
@@ -10569,7 +11414,7 @@ function onGameApp() {
 						const isDesyncError = errorMsg.includes("characterAbilityList") || errorMsg.includes("undefined") || errorMsg === "{}";
 						if (isDesyncError) {
 							debugLog(`ability fail,forcing reload`);
-							await battleReload(battleWorld);// 技能資料不同步,強制 reload
+							await battleReload(battleWorld);//技能資料不同步,強制 reload
 							assertBattleLoopActive(loop);
 							_playerActionTime = Date.now();
 						} else {
@@ -10587,60 +11432,67 @@ function onGameApp() {
 			}
 		}
 		/**
-		 * @description 根據技能類型尋找合適的對象
-		 * @param {Number} characterIndex - 使用技能的角色索引
-		 * @param {String} abilityType - 技能類型 (例如："revive","heal","buff")
-		 * @returns {Number} 若成功回傳技能指定對象索引,否則回傳 -1
+		 * @description 英靈戰法規劃技能及實際施放時,共用同一套指定對象限制
+		 * @param {Object} caster - 施技者
+		 * @param {Object} skill - 遊戲中的技能實例
+		 * @returns {Object|null} 可直接交給 AbilityBufferedInput 的角色,沒有合法目標時回傳 null
 		 */
-		function findAbilityTarget(characterIndex,abilityType) {
+		function findAbilityTarget(caster,skill) {
 			try {
-				const characterList = battleWorld.characterList;
-				//復活,隨機選取死亡的角色
+				const data = skill._abilityData;
+				const abilityType = skill.getPartyMemberSelectableType?.() ?? data.party_member_selectable_type;
+				const restricted = Object.values(skill.getNotSelectableMembers?.() ?? data.not_selectable_members ?? {});
+				//保留孔明與克麗奧佩脫拉 1 技不能指定自己的限制,選人前就先排除
+				const excludeSelf = caster.isJob && (caster.id === 41 || caster.id === 48) && skill._index === 0;
+
+				//英靈與神姬可能共用相同 ID,依遊戲規則同時比對 avatar_id 與 is_job
+				//陣亡資料可能只保留 id、isJob,不能依目前前排位置推斷角色身分
+				const canTarget = member => {
+					if (!member || (excludeSelf && member === caster)) return false;
+					if (!restricted.length) return true;
+					const avatar = member._avatarData ?? member;
+					const avatarId = avatar.avatar_id ?? member.id;
+					const isJob = avatar.is_job ?? member.isJob ?? false;
+					return avatarId != null && !restricted.some(blocked =>
+						blocked?.avatar_id === avatarId && blocked.is_job === isJob);
+				};
+
+				//復活直接回傳陣亡紀錄,其 index 可能已由替補隊員占用,或超出前排範圍
 				if (abilityType === "revive") {
-					const fallenList = battleWorld?.fallenList;
-					if (fallenList && fallenList.length > 0) {
-						const randomIndex = Math.floor(Math.random() * fallenList.length);
-						return fallenList[randomIndex]?.index ?? -1;
-					}
-					return -1;
+					const fallen = (battleWorld.fallenList ?? []).filter(member =>
+						member?.id != null && Number.isInteger(member.index) && member.index >= 0 && canTarget(member));
+					return fallen.length ? fallen[Math.floor(Math.random() * fallen.length)] : null;
 				}
-				//增益,優先尋找非自己存活的隊友(隨機),沒有才是自己
+				const eligible = battleWorld.characterList.filter(member => member?.hp > 0 && canTarget(member));
+				//專屬戰法只能從合法存活者中選人,明確回傳 null 時不得再隨機指定其他人
+				const selected = selectLivingTarget?.(caster,skill,eligible);
+				if (selected !== undefined) return selected;
 				if (abilityType === "buff") {
-					//所有存活且非自己的隊友索引
-					const validTeammateIndices = [];
-					characterList.forEach(/*收集施技者以外仍存活的隊友索引*/ (character,index) => {
-						if (character?.hp > 0 && index !== characterIndex) {
-							validTeammateIndices.push(index);
-						}
-					});
-					//隨機選取
-					if (validTeammateIndices.length > 0) {
-						const randomIndex = Math.floor(Math.random() * validTeammateIndices.length);
-						return validTeammateIndices[randomIndex];
-					}
-					return characterIndex;
+					//優先隨機選其他隊友,沒有隊友時才考慮合法的施技者
+					const allies = eligible.filter(member => member !== caster);
+					if (allies.length) return allies[Math.floor(Math.random() * allies.length)];
+					return eligible.includes(caster) ? caster : null;
 				}
-				//治癒,找血量百分比最低
 				if (abilityType === "heal") {
-					let targetIndex = -1;
+					//從可指定的傷員中選 HP 比例最低者,全員滿血時略過
+					let target = null;
 					let lowestHpRatio = 1;
-					characterList.forEach(/*比較存活角色的血量比例以選擇治療目標*/ (character,index) => {
-						const maxHp = character?.maxHp ?? character?._avatarData?.hpmax ?? character?.hpmax;
-						if (character?.hp > 0 && maxHp > 0) {
-							const currentHpRatio = character.hp / maxHp;
-							if (currentHpRatio < lowestHpRatio) {
-								lowestHpRatio = currentHpRatio;
-								targetIndex = index;
-							}
+					for (const member of eligible) {
+						const maxHp = member.maxHp ?? member._avatarData?.hpmax ?? member.hpmax;
+						if (!(maxHp > 0)) continue;
+						const ratio = member.hp / maxHp;
+						if (ratio < lowestHpRatio) {
+							lowestHpRatio = ratio;
+							target = member;
 						}
-					});
-					return targetIndex;
+					}
+					return target;
 				}
 				debugLog("unknown ability type: " + abilityType);
-				return -1;
+				return null;
 			} catch(error) {
 				debugLog("findAbilityTarget: " + error);
-				return -1;
+				return null;
 			}
 		}
 		/**
@@ -10811,84 +11663,287 @@ function onGameApp() {
 			return false;
 		}
 	}
-	//依神姬 ID 與從零開始的技能索引查找已核對的直接充能技
-	//依序記錄作用範圍、可確認的充能量與可選的附加條件
-	//立即可發動 Burst 以補足 100 門檻計算,未提供數值時使用 null
+	//即座にバースト発動可能,按補足 100 計,直接打出 Burst、提高獲槽率與被動效果都不算充能
+	//不預先計入首次倍率、追加發動、被動或溢出分配,未確認數值或須吸收成功等條件才充能時保留 null
+	//element 依序為火 0、水 1、風 2、雷 3、闇 4、光 5,includeSelf 與 includeJob 表示另含自身或英靈
 	const HIME_BURST_GAUGE_EFFECTS = {
-		"5001:1": ["party",null],
-		"5006:1": ["ally",null],
-		"5011:0": ["self",null],
-		"5015:0": ["self",null],
-		"5018:2": ["self",100],
-		"5024:1": ["self",null],
-		"5025:2": ["party",null],
-		"5027:1": ["self",null],
-		"5038:2": ["self",100,{ requiresInstantBurst: true }],
-		"5043:2": ["self",100],
-		"5048:0": ["self",null],
-		"5049:0": ["party",null],
-		"5054:1": ["ally",null],
-		"5061:0": ["self",null],
-		"5062:1": ["ally",null],
-		"5063:2": ["self",100],
-		"5070:0": ["self",null],
-		"5076:0": ["self",null],
-		"5078:1": ["party",null],
-		"5079:0": ["party",null],
-		"5082:0": ["self",null],
-		"5085:2": ["self",null],
-		"5092:1": ["party",20],
-		"5102:2": ["self",null],
-		"5104:2": ["self",100],
-		"5105:0": ["self",null],
-		"5106:1": ["self",null],
-		"5111:0": ["self",null],
-		"5115:2": ["self",null],
-		"5126:1": ["party",null],
-		"5131:0": ["self",100],
-		"5135:0": ["self",null],
-		"5136:2": ["self",null],
-		"5137:0": ["self",null],
-		"5142:0": ["party",null],
-		"5145:0": ["self",null],
-		"5148:0": ["self",null],
-		"5155:2": ["self",100],
-		"5156:1": ["self",100],
-		"5159:0": ["self",null],
-		"5164:2": ["self",100],
-		"5178:0": ["party",null],
-		"5188:2": ["self",100],
-		"5192:0": ["self",100],
-		"5192:1": ["self",100],
-		"5196:0": ["self",null],
-		"5198:1": ["party",null],
-		"5216:0": ["party",null],
-		"5223:2": ["self",100],
-		"5225:1": ["self",null],
-		"5242:0": ["self",100],
-		"5271:1": ["self",null],
-		"5276:0": ["party",null],
-		"5278:2": ["self",100],
-		"5280:1": ["ally",null],
-		"5288:0": ["self",100],
-		"5309:1": ["party",null],
-		"5311:2": ["self",100],
-		"5315:0": ["party",null],
-		"5325:2": ["self",null],
-		"5326:0": ["self",null],
-		"5487:1": ["party",10,{ preBurst: true }],
-		"5487:3": ["party",200,{ element: 0,cleanse: true,oncePerBattle: true }],
-		"5489:3": ["party",200,{ element: 2,oncePerBattle: true }],
-		"5517:0": ["party",null],
-		"9002:2": ["party",null],
+		"36:2": ["party",10],//ラミエル
+		"88:2": ["party",10],//アモン
+		"5001:1": ["party",20],//ミカエル
+		"5005:0": ["self",20],//不動明王
+		"5006:1": ["ally",30],//ティターニア
+		"5011:0": ["self",20],//クー・フーリン,覺醒前 +20,覺醒後 ++ 見 5111:0
+		"5012:1": ["self",20],//スヴァローグ
+		"5015:0": ["self",20],//オーディン
+		"5018:2": ["self",100],//メタトロン
+		"5021:0": ["self",null],//クトゥルフ
+		"5024:1": ["self",20],//エア
+		"5025:2": ["party",15],//オシリス
+		"5027:1": ["self",30],//ユピテル
+		"5036:1": ["ally",30,{ includeSelf: true }],//サラスヴァティー
+		"5038:2": ["self",100,{ requiresInstantBurst: true }],//テュール[神化覚醒]
+		"5043:2": ["self",100],//マルドゥーク
+		"5047:1": ["self",20],//スヴァローグ[神化覚醒]
+		"5048:0": ["self",25],//タナトス
+		"5049:0": ["party",20],//アーシラト
+		"5054:1": ["ally",30],//ティターニア[神化覚醒]
+		"5061:0": ["self",20],//フレイ
+		"5062:1": ["ally",25],//ネプチューン
+		"5063:2": ["self",100],//[夏夜の爆華]メタトロン
+		"5065:1": ["self",30],//エア[神化覚醒]
+		"5066:0": ["self",10],//ラー
+		"5066:1": ["self",10],//ラー
+		"5069:2": ["self",null],//サタン[神化覚醒]
+		"5070:0": ["self",30],//チェルノボーグ
+		"5071:2": ["self",100],//アリアンロッド
+		"5076:0": ["self",30],//オーディン[神化覚醒]
+		"5078:1": ["party",10],//孫策[雪蓮]
+		"5079:0": ["party",20],//アイテール
+		"5080:0": ["self",20],//ブラフマー[神化覚醒]
+		"5082:0": ["self",20],//不動明王[神化覚醒]
+		"5083:2": ["party",100],//[神楽巫女]ニケ,消耗 7 枚護符,由遊戲判斷可用狀態
+		"5085:2": ["self",30],//[翠角の使徒]ネフティス
+		"5089:0": ["self",100],//ユースティティア
+		"5092:1": ["party",20],//ミカエル[神化覚醒],沿用原表,HimeData 未列數值
+		"5093:2": ["self",100],//カーリー
+		"5095:1": ["party",20],//[黒焔のメイド]アモン
+		"5100:2": ["self",100],//メタトロン[神化覚醒]
+		"5102:2": ["self",30],//ユミル
+		"5104:2": ["self",100],//マルドゥーク[神化覚醒]
+		"5105:0": ["self",15],//[妖焔なる女帝]マモン
+		"5106:1": ["self",20],//ルー
+		"5111:0": ["self",40],//クー・フーリン[神化覚醒]
+		"5113:2": ["self",10],//イリス
+		"5115:2": ["self",20],//シヴァ[神化覚醒]
+		"5118:1": ["self",40],//[千変万化の炎撃刃]フレイ
+		"5122:0": ["party",null],//クトゥルフ[神化覚醒]
+		"5123:2": ["self",100],//涼宮ハルヒ
+		"5126:1": ["party",20],//[神彩の聖樹]ソル
+		"5130:2": ["self",100],//[鏡華氷月]ディアナ
+		"5131:0": ["self",100],//ペルケレ
+		"5135:0": ["self",30],//ネフェルトゥム
+		"5136:2": ["self",20],//[憂慮する天雷]サマエル
+		"5137:0": ["self",25],//タナトス[神化覚醒]
+		"5142:0": ["party",20],//アーシラト[神化覚醒]
+		"5145:0": ["self",15],//[月華撫子]タケミナカタ
+		"5148:0": ["self",15],//[雷銃の射的手]ヴィシュヌ
+		"5151:1": ["party",10],//[想念斬姫]スヴァローグ
+		"5153:1": ["party",null],//DWU
+		"5155:2": ["self",100],//[氷面の影]チェルノボーグ
+		"5156:1": ["self",100],//関羽
+		"5157:2": ["self",100],//[聖夜の交響曲]女媧
+		"5159:0": ["self",10],//[浄化の光杖]シヴァ
+		"5160:2": ["party",5],//[御雷光の夢]ソル
+		"5164:2": ["self",100],//[煌めく初心]エア
+		"5165:1": ["self",10],//[水剣諜者]アガリアレプト
+		"5166:0": ["self",20],//フレイ[神化覚醒]
+		"5176:1": ["party",30,{ checkGaugeAmount: true }],//[砂海の風王]オシリス,日、中版 +30,英文版 +20
+		"5178:0": ["party",10],//[飴色の光彩]アナヒット
+		"5179:2": ["self",100],//アリアンロッド[神化覚醒]
+		"5188:2": ["self",100],//[聖夜の勇気]イリス
+		"5192:0": ["self",100],//[光明の先導者]ウリエル
+		"5192:1": ["self",100],//[光明の先導者]ウリエル
+		"5193:0": ["self",30],//[舞い踊る天女]ボレアス
+		"5196:0": ["self",30],//チェルノボーグ[神化覚醒]
+		"5198:1": ["party",20],//[蒼白の料理魔]ミカエル
+		"5199:2": ["self",120],//[爆心乙女]メタトロン,基礎 +100,符合得意武器的自身至少再 +20
+		"5205:2": ["self",null],//鉄乙女
+		"5216:0": ["party",20],//アイテール[神化覚醒]
+		"5217:1": ["self",20],//[獣心通士]ネフェルトゥム
+		"5217:2": ["self",20],//[獣心通士]ネフェルトゥム
+		"5218:2": ["party",10],//[忘我の大奇術]ヘルメス
+		"5223:2": ["self",100],//[海原の疾走者]アルテミス
+		"5225:1": ["self",30],//ユピテル[神化覚醒]
+		"5226:1": ["party",20,{ element: 2,excludeSelf: true }],//[絆ぐ風の音色]イタクァ
+		"5236:2": ["self",null],//[薔薇の輪舞曲]ヴィシュヌ,持有深紅薔薇時才改為立即可 Burst
+		"5238:0": ["party",20],//[黒翼の魔女]アモン
+		"5242:0": ["self",100],//[聖夜の使命]フレイ
+		"5243:2": ["ally",100,{ includeSelf: true,partyWhenNotSelectable: true,expandWith: 3 }],//[聖夜の約束]フレイヤ,四技全體化時不需指定目標
+		"5246:1": ["party",20],//[年魂水冷煙塵]セクアナ
+		"5249:3": ["self",100],//[夢見る怠惰]アマナー
+		"5252:0": ["party",20],//[ビターな海軍]アーシラト
+		"5254:0": ["party",20],//[認容せし煌翼]ベロボーグ
+		"5260:2": ["party",null],//[神幻一体]ディアボロス
+		"5261:0": ["party",20],//[約束の守護者]オク
+		"5271:1": ["self",20],//ルー[神化覚醒]
+		"5273:2": ["party",5],//[過当の熱誠]ティターニア
+		"5275:0": ["party",20],//[冷涼なる癒し手]ニケ
+		"5276:0": ["party",20],//[誓いの大剣]エレボス
+		"5278:2": ["self",100],//[多忙な夏姿]ネフティス
+		"5280:1": ["ally",30],//ネプチューン[神化覚醒]
+		"5288:0": ["self",100],//[豪放白蛇]スサノオ
+		"5291:0": ["self",100],//[剣と秤]ユースティティア,首次擴及闇屬,僅預估每次都有的自身充能
+		"5299:0": ["self",100],//[可憐の蕾]メティス
+		"5307:2": ["self",100,{ includeJob: true }],//[ピュアハート]テルース
+		"5309:1": ["party",15],//[気儘な探究]プロメテウス
+		"5311:2": ["self",100],//[仔猫奮迅]キャスパリーグ
+		"5315:0": ["party",20],//[想いの先]ブリギッド
+		"5318:0": ["self",100],//ヘカテー,首次擴及雷屬,僅預估每次都有的自身充能
+		"5319:1": ["self",150],//[闊達な映写]カスピエル
+		"5320:2": ["self",100],//[祝福の爆嫁]メタトロン
+		"5322:2": ["self",150],//カーリー[神化覚醒]
+		"5324:2": ["party",10],//[月下の誓い]ディアボロス,未吸收強化仍有 +10,吸收 1／2 個時為 +15／+30
+		"5325:2": ["self",30],//ユミル[神化覚醒]
+		"5326:0": ["self",25],//趙雲
+		"5329:0": ["party",15,{ element: 2 }],//[癒しの音色]女媧,首次 +150,後續按 +15 計
+		"5332:1": ["party",null],//[禁火の管理官]オティス
+		"5332:2": ["party",20,{ element: 0 }],//[禁火の管理官]オティス
+		"5339:0": ["party",10,{ element: 5 }],//[真夏の修練]アモン
+		"5347:0": ["party",10],//[照座の女王]オク
+		"5349:1": ["party",15],//[屍の天使]ディアンケヒト
+		"5354:2": ["self",100],//[タイプΔ]アストレア
+		"5356:0": ["party",5],//[聖夜射手]アリアンロッド
+		"5359:2": ["party",null],//[纏払の独楽遊び]龍王
+		"5360:0": ["party",20,{ element: 1 }],//[可憐な舞袖]ネフティス
+		"5361:0": ["self",10],//[破魔の凛弓]フレイ
+		"5367:1": ["party",15],//[再起の炎翼]ホルス
+		"5367:2": ["party",null],//[再起の炎翼]ホルス
+		"5369:1": ["self",40],//[あなたへの文]イリス
+		"5371:0": ["party",20,{ element: 0 }],//[覚醒の魔導士]アリサ
+		"5373:2": ["party",20],//[神代の始祖]イヴ
+		"5375:0": ["party",20],//[望白の花嫁]サリエル
+		"5387:0": ["party",20],//[宵夏の奉仕]フリッグ
+		"5391:0": ["self",5],//渡来明日香
+		"5395:0": ["party",null],//[暁の救世姫]ロキ
+		"5395:3": ["party",100,{ element: 5,oncePerBattle: true }],//[暁の救世姫]ロキ
+		"5396:0": ["party",20],//[ずっといっしょ]ヘル
+		"5397:0": ["party",20],//[蒼雷の庇護者]ステュクス
+		"5397:2": ["party",null],//[蒼雷の庇護者]ステュクス
+		"5400:2": ["self",15],//[大人の悪戯]アルゴス
+		"5401:1": ["party",3],//[喫茶浪漫]アマナー
+		"5401:3": ["self",100],//[喫茶浪漫]アマナー
+		"5403:0": ["ally",100,{ includeSelf: true,checkGaugeAmount: true,requiresGaugeUp: true }],//[聖夜の天使]ラファエル,部分版本未列充能,需由當前技能說明確認
+		"5406:0": ["party",5,{ requiresGaugeUp: true }],//[青春の恋憧]フルーレティ
+		"5408:1": ["party",5],//[正月満喫]ベトール,依召喚數變動,採玩家測得的最低 +5
+		"5412:2": ["self",30],//[真白の造形家]フル
+		"5419:1": ["party",null],//ネフティス[反心想],每逢第 5 次效果十倍,基礎值未確認
+		"5419:3": ["party",100,{ element: 0 }],//ネフティス[反心想]
+		"5421:1": ["party",15],//オルセン
+		"5427:1": ["party",20,{ element: 4 }],//[月華の舞巫女]アリサ
+		"5428:0": ["self",100],//[光醒の現神]ヤマトタケル
+		"5428:2": ["party",10],//[光醒の現神]ヤマトタケル
+		"5431:0": ["ally",30,{ includeSelf: true }],//[キミの一番]キュクロプス
+		"5432:3": ["party",30,{ element: 1 }],//受付嬢
+		"5433:2": ["party",5,{ element: 2,requiresGaugeUp: true }],//[新婚猫嫁]キャスパリーグ
+		"5434:2": ["party",15],//[愛情と友情]ヘカテー
+		"5435:1": ["party",15],//アルテミス[反心想]
+		"5436:1": ["party",null],//ディアナ[反心想]
+		"5436:3": ["party",null,{ element: 1 }],//ディアナ[反心想],熊已啟動才有水屬 +200,不能把首次啟動當作充能
+		"5439:1": ["party",10],//[義進の海姫]インウィー
+		"5449:0": ["party",10],//[夏の祭典]ツクヨミ
+		"5450:2": ["party",30,{ element: 4 }],//ディアボロス[心想昇華]
+		"5450:3": ["party",200],//ディアボロス[心想昇華]
+		"5452:1": ["self",50],//[朧月の玉兎]イリス
+		"5454:1": ["party",10],//[神威明星]ルシファー
+		"5456:1": ["self",150],//[滾水の天使]ウリエル
+		"5457:2": ["party",25,{ element: 2 }],//[起風の添翼]サリエル
+		"5458:1": ["party",5],//[蒼秘の輝姫]鬼童丸
+		"5461:0": ["party",20,{ excludeSelf: true }],//[閃獣の絢服]チェンシー
+		"5461:1": ["self",20],//[閃獣の絢服]チェンシー
+		"5466:1": ["party",15],//ポセイドン[心想昇華]
+		"5466:2": ["party",null],//ポセイドン[心想昇華],偶數次且成功吸收敵方 CT 才有 +15
+		"5466:3": ["party",50,{ element: 2 }],//ポセイドン[心想昇華]
+		"5467:0": ["party",5],//百地彩夢
+		"5468:2": ["party",20],//[希虐のくノ一]オーディン
+		"5473:1": ["party",15,{ element: 5 }],//[雪宿の煌明]プロセルピナ
+		"5474:1": ["party",null],//[贖いの大鎌]バイアティス
+		"5475:1": ["party",10],//[神鳴の恋香]シャマシュ
+		"5477:1": ["party",20,{ element: 4 }],//[猫耳の献身]フリッグ
+		"5478:2": ["party",null],//[友求の偽悪]エリス
+		"5478:3": ["party",15,{ element: 5 }],//[友求の偽悪]エリス
+		"5479:1": ["party",20,{ element: 5 }],//[鮮血の愛]ディアンケヒト
+		"5481:1": ["party",10,{ element: 1 }],//ラジエル[心想昇華]
+		"5482:3": ["party",40,{ element: 3 }],//オク[心想昇華]
+		"5486:1": ["party",20,{ element: 5 }],//[HELIX]テトラ
+		"5487:1": ["party",10,{ preBurst: true }],//[HELIX]ニケ,沿用原表,HimeData 未列數值
+		"5487:3": ["party",200,{ element: 0,cleanse: true,oncePerBattle: true }],//[HELIX]ニケ
+		"5489:0": ["party",15,{ element: 2 }],//[HELIX]バアル,只計技能直接 +15,另由 Burst 連鎖取得的 +10 不重算
+		"5489:3": ["party",200,{ element: 2,oncePerBattle: true }],//[HELIX]バアル
+		"5491:1": ["party",20,{ element: 0 }],//[競走路の女王]オシリス
+		"5492:0": ["party",10,{ element: 5 }],//[健美端麗]アリアンロッド
+		"5494:1": ["party",20,{ excludeSelf: true }],//[紅嫁]リアス・グレモリー,自身消耗 50,其他隊友各 +20
+		"5496:1": ["self",10,{ includeJob: true }],//エレイン[契晶]
+		"5496:3": ["party",100,{ requiresFullJob: true,cleanse: true }],//エレイン[契晶],僅在施放前英靈已滿 100 時保證全隊 +100
+		"5499:0": ["party",5],//[宵の口づけ]ボレアス,一技 +5,被動觸發的 +15 另計
+		"5502:0": ["ally",100,{ includeSelf: true,partyWhenNotSelectable: true,partyElement: 4 }],//[天真の積善]闇天獄カタス,首次全體化限闇屬,其後指定一名隊友並補自身
+		"5503:1": ["party",10],//[福音の雫]光天獄カタス
+		"5506:1": ["self",100],//[ザ・ベスト]アルテミス
+		"5506:3": ["party",200,{ element: 2,oncePerBattle: true }],//[ザ・ベスト]アルテミス
+		"5509:0": ["self",30],//レヴィ
+		"5514:1": ["self",30],//ロベルタ
+		"5515:2": ["party",20],//アルス
+		"5516:2": ["party",15],//かぐや姫
+		"5517:0": ["party",8],//[秘めたる憧装]受付嬢
+		"5519:2": ["party",10,{ element: 4 }],//シリウス
+		"5523:1": ["party",10],//測定ちゃん
+		"5525:2": ["party",20,{ element: 4 }],//[わくわくクリスマス]ヘル
+		"6015:1": ["self",15],//テスカトリポカ
+		"6020:2": ["party",15],//キクリヒメ
+		"6031:0": ["self",20],//エンキドゥ
+		"6043:2": ["party",10],//ウズメ
+		"6063:2": ["self",20],//茜
+		"6066:2": ["self",30],//アズライール
+		"6075:2": ["ally",15,{ includeSelf: true }],//[甘美なる涼味]フレイヤ
+		"6080:0": ["self",100],//ペルクナス
+		"6084:0": ["self",20],//マネス
+		"6086:2": ["party",10],//パイモン
+		"6100:0": ["party",10],//シトリー
+		"6116:1": ["self",15],//クリュンヌ
+		"6121:0": ["self",20],//[雷瓶艦船]アーシラト
+		"6126:2": ["self",100],//ゲフィオン
+		"6132:1": ["self",20],//[灯火の小悪魔]イタクァ
+		"6139:2": ["party",5],//[水響の美声]ラミエル
+		"6141:2": ["self",100],//[至福の芳香]アナヒット
+		"6142:2": ["self",100],//[進撃の乙女子]テュール
+		"6147:1": ["self",20],//[絢爛の彩風]サタン
+		"6180:1": ["self",10],//[希望の空]ストリボーグ
+		"6184:1": ["ally",15,{ includeSelf: true }],//ディアボロス
+		"6188:2": ["self",100],//[礼心の護衛]メティス
+		"6189:0": ["self",10],//[祝福の聖剣]ゼルエル
+		"6197:1": ["ally",15,{ includeSelf: true }],//[黄桜御衣]コノハナサクヤ
+		"6200:2": ["self",100],//[雷鎖の管理官]オティス
+		"6203:2": ["self",20],//楽進[凪]
+		"6208:2": ["self",20],//[団結の青帽子]ペルクナス
+		"6213:2": ["self",100],//[精密なる調理]ガブリエル
+		"6216:2": ["self",25],//[癒師の志]ディアンケヒト
+		"6218:2": ["party",10],//[嵐呼ぶ長姉]ゼピュロス
+		"6224:1": ["self",20],//フィア
+		"7008:0": ["self",15],//ウルスラグナ
+		"7022:1": ["ally",35],//太公望
+		"7057:1": ["self",20],//リーベル
+		"7063:0": ["self",30],//オグマ
+		"7068:1": ["ally",10],//フローラ
+		"7079:1": ["self",40],//[紅の薫香]クベーラ
+		"7081:1": ["party",5],//朝比奈みくる
+		"7086:1": ["ally",null],//ミエリッキ,隨機充能並附加暴走,不預估固定值
+		"7091:1": ["party",5],//[稲妻の槌姫]ゼピュロス
+		"7098:0": ["self",20],//[黒機槌の技師]ウルカヌス
+		"7100:0": ["ally",15,{ includeSelf: true }],//[闇夜の晩酌]リーベル
+		"7106:0": ["self",30],//劉備
+		"7112:1": ["self",100],//[熱援の旗手]パイモン
+		"7113:1": ["self",100],//[潮風の清香]ディケー
+		"9002:2": ["party",25],//キュベレー[神想真化]
+		"9003:2": ["party",10],//アルテミス[神想真化]
+		"9003:3": ["party",100,{ element: 5,oncePerBattle: true }],//アルテミス[神想真化]
+		"9005:0": ["self",30],//アマテラス[神想真化]
+		"9007:0": ["self",20],//クー・フーリン[神想真化]
+		"9007:2": ["self",20],//クー・フーリン[神想真化]
+		"9009:1": ["self",5],//ユースティティア[神想真化]
+		"9010:0": ["party",20],//妲己[神想真化]
+		"9010:3": ["party",100,{ element: 0,oncePerBattle: true }],//妲己[神想真化]
+		"9012:2": ["party",20],//タナトス[神想真化]
+		"9013:2": ["self",10,{ includeJob: true }],//アテナ[神想真化]
+		"9013:3": ["party",100,{ element: 3,oncePerBattle: true }],//アテナ[神想真化]
+		"9015:2": ["party",25],//メタトロン[神想真化]
 	};
 	/**
-	 * @description 依神姬 ID 與技能索引取得已核對的 SSR 直接充能效果
+	 * @description 依神姬 ID 與技能索引取得已核對的神姬直接充能效果
 	 * @param {object} character - 當前前排角色
 	 * @param {object} skill - 遊戲引擎中的技能物件
+	 * @param {object} [job] - 目前的英靈,供需要檢查英靈槽量的技能使用
 	 * @returns {object|null} 作用範圍、已確認的充能量與額外用途
 	 */
-	function getHimeBurstGaugeEffect(character,skill) {
+	function getHimeBurstGaugeEffect(character,skill,job) {
 		if (!character || character.isJob || !skill) return null;
 		//遊戲技能索引從 0 開始,優先使用技能物件提供的 getIndex()
 		const index = skill.getIndex?.() ?? skill._index;
@@ -10897,13 +11952,36 @@ function onGameApp() {
 		if (!effect) return null;
 
 		//amount 為 null 表示充能量待確認,traits 保留屬性、解異常等額外效果
-		const [scope,amount,{ requiresInstantBurst,...traits } = {}] = effect;
-		//覺醒提爾的三技在強化後才會讓自身立即發動 Burst
-		if (requiresInstantBurst) {
+		const [scope,amount,{ requiresInstantBurst,checkGaugeAmount,requiresGaugeUp,requiresFullJob,
+			partyWhenNotSelectable,partyElement,...traits } = {}] = effect;
+		//エレイン四技只有在英靈槽量達標時才保證全隊 +100,其他情況不預支這筆充能
+		if (requiresFullJob && !((job?.burst ?? job?._avatarData?.burst) >= 100)) return null;
+		if (partyWhenNotSelectable) {
+			//技能明確切換為免選人時才採用全體效果,未回報選人狀態時不推定全體化
 			const data = skill.getAbilityData?.() ?? skill._abilityData;
-			//先統一全形字元,再比對日文、中文或英文的立即 Burst 說明
+			if ((skill.isPartyMemberSelectable?.() ?? data?.party_member_selectable) === false) {
+				return { scope: "party",amount,element: partyElement };
+			}
+		}
+		if (requiresInstantBurst || checkGaugeAmount || requiresGaugeUp) {
+			const data = skill.getAbilityData?.() ?? skill._abilityData;
 			const description = String(data?.description ?? "").normalize("NFKC");
-			if (!/即座にバースト発動可能|立即[發発发]動爆裂|burst immediately available/i.test(description)) return null;
+			//覺醒提爾三技需強化後才會立即充能,數值有版本差異時,只讀取緊接槽量的加成
+			if (requiresInstantBurst && !/即座にバースト発動可能|立即[發発发]動爆裂|burst immediately available/i.test(description)) return null;
+			//5403、5406、5433 在中英文資料中缺少充能,當前說明須明列加槽,
+			//バーストゲージ100消費或バーストゲージ上昇量UP都不能當作直接充能
+			if (requiresGaugeUp) {
+				const directGain = /バーストゲージ\s*(?:\d+\s*)?UP/i.test(description) ||
+					/爆裂(?:攻擊)?能量槽(?:上升|提升|增加)(?!量|率)|(?:提升|增加)[^/※]{0,12}爆裂(?:攻擊)?能量槽(?!上升|獲得|增加)/.test(description) ||
+					/burst\s+gauge\s*(?:UP\b|↑|\+|by\b)/i.test(description);
+				if (!directGain) return { scope,amount: null,...traits };
+			}
+			if (checkGaugeAmount) {
+				const shown = description.match(/(?:バーストゲージ|爆裂(?:攻擊)?能量槽|burst\s+gauge)\s*(?:上升|提升|UP|↑|by|\+)?\s*(20|30|100)(?!\d)/i);
+				if (shown) return { scope,amount: Number(shown[1]),...traits };
+				//5403 需明列數字,5176 沒有版本數字時,沿用原本的表內預設值
+				if (requiresGaugeUp) return { scope,amount: null,...traits };
+			}
 		}
 		return { scope,amount,...traits };
 	}
@@ -10988,11 +12066,11 @@ function onGameApp() {
 						if (character === job && isYorimitsuBurstDamagePlus(skill,description)) {
 							return burstOnAttack ? 98 : 99;
 						}
-						const gaugeEffect = getHimeBurstGaugeEffect(character,skill);
+						const gaugeEffect = getHimeBurstGaugeEffect(character,skill,job);
 						const cleanse = gaugeEffect?.cleanse || /状態異常.{0,8}(回復|解除)|異常狀態.{0,8}(恢復|解除)|解除.{0,12}異常|(?:remove|cure|cleanse).{0,18}(?:ailment|debuff)/i.test(description);
 						//判斷解除異常的技能能否作用於禁爆隊友,或隊伍是否有其他異常需要解除
 						const canLiftBurstBan = burstBanned && frontline.some(member =>
-							isCharacterBurstBanned(member) && isYorimitsuGaugeRecipient(member,gaugeEffect?.element));
+							isCharacterBurstBanned(member) && matchesGaugeElement(member,gaugeEffect?.element));
 						if (cleanse && (canLiftBurstBan || needRecover())) return Math.min(priority,20);
 						if (burstOnAttack) {
 							return gaugeEffect?.preBurst || isYorimitsuPreBurstBuff(description) ? priority : 99;
@@ -11036,10 +12114,17 @@ function onGameApp() {
 		const burstUp = /(?:バースト|爆裂攻擊).{0,10}(?:性能|ダメージ(?:上限|UP)|傷害|加強版)|Burst\s+(?:Power|(?:DMG|Damage)(?:\s+(?:Cap|Up|Plus)|\s*↑))/i;
 		return attackUp.test(description) || defenseDown.test(description) || damageUp.test(description) || burstUp.test(description);
 	}
-	function isYorimitsuGaugeRecipient(character,element) {
+	function matchesGaugeElement(character,element) {
 		if (element === undefined) return true;
 		const characterElement = character.elementType ?? character._avatarData?.element_type;
-		return characterElement != null && Number(characterElement) === element;
+		return getRaidElement(characterElement) === element;
+	}
+	/** @description 項羽與賴光共用受益範圍,避免把限屬或雙人充能當成全隊加槽 */
+	function receivesHimeGauge(member,caster,effect,target) {
+		if (!matchesGaugeElement(member,effect.element)) return false;
+		if (effect.scope === "self") return member === caster || Boolean(effect.includeJob && member.isJob);
+		if (effect.scope === "ally") return member === target || Boolean(effect.includeSelf && member === caster);
+		return effect.scope === "party" && (!effect.excludeSelf || member !== caster);
 	}
 	/**
 	 * @description 讀取目前裝備的技能名稱,統一全形字元與強化後綴
@@ -11075,40 +12160,51 @@ function onGameApp() {
 		return character.index + ":" + character.id + ":" + index;
 	}
 	/**
-	 * @description 從已確認的 SSR 充能技能挑選可補足最多前排缺口的一招
+	 * @description 從已確認的神姬充能技能挑選可補足最多前排缺口的一招
 	 */
 	function findYorimitsuGaugeSkill(turn,frontline,missing,attemptedSkills) {
+		const job = frontline.find(member => member.isJob);
 		const candidates = [];
+		let expansion;
 		for (const character of frontline) {
 			if (character.isJob) continue;
-			for (const skill of turn.battleWorld.characterAbilityList?.[character.index] || []) {
+			const skills = turn.battleWorld.characterAbilityList?.[character.index] ?? [];
+			for (const skill of skills) {
 				if (!canQueueYorimitsuSkill(character,skill,attemptedSkills)) continue;
-				const effect = getHimeBurstGaugeEffect(character,skill);
+				const effect = getHimeBurstGaugeEffect(character,skill,job);
 				if (!Number.isFinite(effect?.amount) || effect.amount <= 0) continue;
-				const selectable = skill.isPartyMemberSelectable?.() ??
-					skill.getAbilityData?.()?.party_member_selectable;
+				const data = skill.getAbilityData?.() ?? skill._abilityData;
+				const selectable = skill.isPartyMemberSelectable?.() ?? data?.party_member_selectable;
 				if (Boolean(selectable) !== (effect.scope === "ally")) continue;
+				//聖夜芙蕾雅四技可讓三技全體化,先保留這組兩招,下一輪依遊戲更新後的選人狀態重算
+				if (effect.expandWith !== undefined) {
+					const setup = skills[effect.expandWith];
+					if (canQueueYorimitsuSkill(character,setup,attemptedSkills) && missing.every(member => member.gap <= effect.amount)) {
+						expansion = { character,skill: setup,finishesChain: true };
+						continue;
+					}
+				}
 				let target;
-				let affected = missing.filter(({ character }) => isYorimitsuGaugeRecipient(character,effect.element));
-				if (affected.length === 0) continue;
-				if (effect.scope === "self") {
-					const recipient = missing.find(/*取得施技者還缺多少能量才能接上連鎖*/ member =>
-						member.character === character);
-					if (!recipient) continue;
-					affected = [recipient];
-				} else if (effect.scope === "ally") {
-					const restricted = Object.values(skill.getNotSelectableMembers?.() || {});
+				if (effect.scope === "ally") {
+					const restricted = Object.values(skill.getNotSelectableMembers?.() ?? data?.not_selectable_members ?? {});
+					//自身也會獲得充能時,將指定名額留給隊友,先排除遊戲禁止指定的角色
+					const eligible = frontline.filter(member => {
+						if (effect.includeSelf && member === character) return false;
+						const avatar = member._avatarData;
+						return avatar && !restricted.some(blocked =>
+							blocked?.avatar_id === avatar.avatar_id && blocked?.is_job === avatar.is_job);
+					});
 					let recipient;
 					for (const member of missing) {
-						const avatar = member.character._avatarData;
-						if (!avatar || restricted.some(/*排除原生技能禁止指定的角色*/ member =>
-							member?.avatar_id === avatar.avatar_id && member?.is_job === avatar.is_job)) continue;
+						if (!eligible.includes(member.character)) continue;
 						if (!recipient || member.gap < recipient.gap) recipient = member;
 					}
-					if (!recipient) continue;
-					target = recipient.character;
-					affected = [recipient];
+					//只有施技者缺槽時仍須指定合法隊友,沒有對象便不送出
+					target = recipient?.character ?? (effect.includeSelf ? eligible[0] : null);
+					if (!target) continue;
 				}
+				const affected = missing.filter(member => receivesHimeGauge(member.character,character,effect,target));
+				if (affected.length === 0) continue;
 				let completed = 0;
 				let usefulGain = 0;
 				const amount = effect.amount;
@@ -11124,8 +12220,10 @@ function onGameApp() {
 		}
 		candidates.sort((a,b) => b.score - a.score);
 		const best = candidates[0];
+		if (best?.completed === missing.length) return { ...best,finishesChain: true };
+		//能單招補齊時保留全體化,否則先提交四技,不把四技本身算作已充能
+		if (expansion) return expansion;
 		if (!best) return null;
-		if (best.completed === missing.length) return { ...best,finishesChain: true };
 		//只預估本輪可用的兩招,第一招後由原生槽量重新判斷
 		const pair = candidates.find(first => candidates.some(second => second !== first &&
 			missing.every(member => member.gap <=
@@ -11527,13 +12625,13 @@ function onGameScenario() {
 			const startTime = Date.now();
 			//檢查 TyranoScript 是否就緒,在 60 秒內繼續等候或回報逾時
 			function check() {
-				// Check for 60-second timeout limit
+				//Check for 60-second timeout limit
 				if (Date.now() - startTime > 60000) {
 					console.log("[Error] initializationTyrano: TyranoScript engine load timed out after 60 seconds.");
 					resolve(false);
 					return;
 				}
-				// Ensure TYRANO and all required nested properties exist
+				//Ensure TYRANO and all required nested properties exist
 				if (typeof TYRANO !== "undefined" && TYRANO?.kag?.stat && TYRANO?.kag?.ftag) {
 					resolve(true);
 				} else {
@@ -11608,10 +12706,10 @@ function onLoveScenes() {
 	 * @description 初始化寢室撥放器頁面
 	 */
 	async function init() {
-		// if (!kh) {
-		// 	setTimeout(init,500);
-		// 	return;
-		// }
+		//if (!kh) {
+		//	setTimeout(init,500);
+		//	return;
+		//}
 		//const haremSceneInstance = kh.createInstance("apiHaremScenes");
 		//const httpSuperAgentConnection = kh.createInstance("HttpSuperAgentConnection");
 		gameStorage.setValue("loveSceneStart",Date.now());//通知寢室啟動
@@ -11623,14 +12721,14 @@ function onLoveScenes() {
 		}
 	}
 	/**
-	 * @description 從動畫播放器的資源紀錄印出已載入的 JPG，包含預載的圖集。
+	 * @description 從動畫播放器的資源紀錄印出已載入的 JPG,包含預載的圖集
 	 */
 	function logDownloadedJpgs() {
 		const loggedUrls = new Set();
 		const { performance, PerformanceObserver } = window;
 		logEntries(performance?.getEntriesByType?.("resource") ?? []);
 		if (PerformanceObserver?.supportedEntryTypes?.includes("resource")) {
-			//接收後續載入，也補上初次讀取到開始監聽之間的資源。
+			//接收後續載入,也補上初次讀取到開始監聽之間的資源
 			const observer = new PerformanceObserver(list => logEntries(list.getEntries()));
 			observer.observe({ type: "resource", buffered: true });
 		}
@@ -11646,7 +12744,7 @@ function onLoveScenes() {
 				}
 				if (!/\.jpg$/i.test(url.pathname) || loggedUrls.has(url.href)) continue;
 				loggedUrls.add(url.href);
-				//原生播放器關閉了 console.log 等方法，console.dir 仍可輸出。
+				//原生播放器關閉了 console.log 等方法,console.dir 仍可輸出
 				console.dir(`[anim-player JPG] ${url.href}`);
 			}
 		}
@@ -11658,10 +12756,10 @@ function onLoveScenes() {
 		const skipTimer = setInterval(/*等待寢室略過按鈕,模擬滑鼠和觸控操作後回報已略過*/ () => {
 			const skipBtn = document.getElementById('skip-btn');
 			if (skipBtn) {
-				// PC的滑鼠放開
+				//PC的滑鼠放開
 				const mouseUpEvent = new MouseEvent('mouseup',{bubbles: true,cancelable: true,view: document.defaultView});
 				skipBtn.dispatchEvent(mouseUpEvent);
-				// 觸控的離開
+				//觸控的離開
 				const touchEndEvent = new Event('touchend',{bubbles: true,cancelable: true});
 				skipBtn.dispatchEvent(touchEndEvent);
 				gameStorage.setValue("LoveScenesSkip",Date.now());
